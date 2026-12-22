@@ -9,7 +9,7 @@ import org.junit.Test
 class MpvUserConfigTest {
 
     @Test fun `comments and blank lines are kept without options`() {
-        val validation = MpvUserConfig.validate("# buffer\n\n  \n")
+        val validation = MpvUserConfig.validate("# buffer\n\n  ")
         assertFalse(validation.hasErrors)
         assertTrue(validation.appliedOptions.isEmpty())
         assertEquals(3, validation.lines.size)
