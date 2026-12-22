@@ -178,17 +178,6 @@ object FrameRateUtils {
 
     private fun Display.Mode.toSpec() = DisplayModeSpec(modeId, physicalWidth, physicalHeight, refreshRate)
 
-    /**
-     * Interlaced video is shown one picture per field once the decoder deinterlaces it, so 25 and 30 fps
-     * interlaced needs 50 and 60 Hz. At the frame rate every second picture is dropped.
-     */
-    fun displayRateFor(frameRate: Float, interlaced: Boolean): Float =
-        if (interlaced && frameRate in 24.9f..30.1f) frameRate * 2f else frameRate
-
-    /** The display shows the frame rate of an interlaced 25 or 30 fps video instead of its field rate. */
-    fun isFrameRateNotFieldRate(refreshRate: Float, frameRate: Float): Boolean =
-        displayRateFor(frameRate, interlaced = true) != frameRate && matchesTargetRefresh(refreshRate, frameRate)
-
     private fun matchesTargetRefresh(refreshRate: Float, target: Float): Boolean {
         val tolerance = max(REFRESH_MATCH_MIN_TOLERANCE_HZ, target * 0.003f)
         return abs(refreshRate - target) <= tolerance

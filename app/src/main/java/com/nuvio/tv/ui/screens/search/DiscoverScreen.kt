@@ -107,7 +107,7 @@ fun DiscoverScreen(
                 focusResults = false,
                 showBuiltInHeader = showBuiltInHeader,
                 firstItemFocusRequester = discoverFirstItemFocusRequester,
-                focusedItemIndexProvider = { discoverFocusedItemIndexState.intValue },
+                focusedItemIndex = discoverFocusedItemIndexState.intValue,
                 shouldRestoreFocusedItem = restoreDiscoverFocus,
                 blockFilterFocus = restoreDiscoverFocus || pendingDiscoverRestoreOnResume,
                 onRestoreFocusedItemHandled = { restoreDiscoverFocus = false },

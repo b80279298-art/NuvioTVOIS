@@ -1341,20 +1341,6 @@ private fun PlaybackNavHost(
                         playOnLoad = false
                     )
                 },
-                onResumeTitle = { progress ->
-                    val root = postPlayRecommendationPopUpRoute(navController.previousBackStackEntry?.destination?.route)
-                    navController.navigate(
-                        Screen.Stream.createRoute(
-                            videoId = progress.videoId, contentType = progress.contentType,
-                            title = progress.name, poster = progress.poster, backdrop = progress.backdrop,
-                            logo = progress.logo, season = progress.season, episode = progress.episode,
-                            episodeName = progress.episodeTitle, contentId = progress.contentId,
-                            contentName = progress.name, returnToHomeOnBack = true,
-                            returnToDetailOnBack = progress.contentType.equals("series", true)
-                        )
-                    ) { popUpTo(root) { inclusive = true } }
-                },
-                onOpenPartyMedia = ::openPartyMedia,
                 onPlaybackErrorBack = {
                     val returnedToStream = popBackToStream()
                     if (!returnedToStream) {
