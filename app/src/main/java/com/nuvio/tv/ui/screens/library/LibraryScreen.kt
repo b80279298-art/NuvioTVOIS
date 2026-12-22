@@ -1745,3 +1745,16 @@ private fun ConfirmDeleteDialog(
         }
     }
 }
+
+internal suspend fun requestLibraryFocus(
+    attempts: Int = 2,
+    delayMs: Long = 16L,
+    request: () -> Boolean
+): Boolean {
+    repeat(attempts) { attempt ->
+        val focused = runCatching(request).getOrDefault(false)
+        if (focused) return true
+        if (attempt < attempts - 1) delay(delayMs)
+    }
+    return false
+}
