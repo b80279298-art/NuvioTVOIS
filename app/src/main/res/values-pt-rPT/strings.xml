@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Nuvio</string>
+    <string name="app_name">Nuvio TV</string>
     <string name="tv_channel_continue_watching">Continuar a ver</string>
     <string name="type_movie">Filme</string>
     <string name="type_movies">Filmes</string>
@@ -409,7 +409,7 @@
 
     <string name="about_title">Acerca de</string>
     <string name="about_subtitle">Informações da aplicação, atualizações e ligações legais</string>
-    <string name="about_made_with_love">Feito com ❤️ por Tapframe e amigos</string>
+    <string name="about_made_with_love">Made by GadgetCue</string>
     <string name="about_version">Versão %1$s</string>
     <string name="about_update_banner_title">Faixa de atualização automática</string>
     <string name="about_update_banner_subtitle">Mostrar uma faixa quando estiver disponível uma nova versão</string>

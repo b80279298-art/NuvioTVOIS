@@ -1,5 +1,11 @@
 package com.nuvio.tv
 
+import com.nuvio.tv.ui.theme.CinemaGlyphs
+import com.nuvio.tv.ui.screens.home.cinema.CinemaPlace
+import com.nuvio.tv.ui.screens.home.cinema.LocalCinemaPlace
+import androidx.compose.runtime.rememberUpdatedState
+import com.nuvio.tv.ui.screens.home.cinema.LocalCinemaProfile
+import com.nuvio.tv.ui.screens.home.cinema.CinemaProfile
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Context
 import android.content.Intent
@@ -66,13 +72,12 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
@@ -111,8 +116,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.nuvio.tv.ui.screens.ambient.AmbientIdleController
 import com.nuvio.tv.ui.screens.ambient.AmbientModeHost
 import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
-import com.nuvio.tv.ui.components.LaunchAnimation
-import com.nuvio.tv.ui.components.LaunchAnimationState
 import com.nuvio.tv.ui.components.LocalStartupLoadingState
 import com.nuvio.tv.ui.components.LocalStartupSplashEnabled
 import com.nuvio.tv.ui.components.StartupLoadingState
@@ -124,9 +127,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.res.use
 import androidx.core.os.ConfigurationCompat
-import androidx.core.splashscreen.R as SplashR
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.lifecycleScope
@@ -179,8 +180,6 @@ import com.nuvio.tv.domain.model.CosmeticEntitlement
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.domain.model.ExperienceMode
 import com.nuvio.tv.domain.model.MemberAccess
-import com.nuvio.tv.domain.model.ProfileBackgroundSelection
-import com.nuvio.tv.domain.model.resolveProfileBackgroundSelection
 import com.nuvio.tv.domain.model.SettingsUiStyle
 import com.nuvio.tv.domain.model.resolveAppTheme
 import com.nuvio.tv.domain.model.resolveCustomThemeColors
@@ -238,19 +237,16 @@ val LocalSidebarExpanded = compositionLocalOf { false }
 val LocalRootContentInset = compositionLocalOf { 0.dp }
 val LocalContentFocusRequester = compositionLocalOf { FocusRequester.Default }
 
-data class SplashBackground(
-    val profileColorHex: String? = null,
-    val backgroundUrl: String? = null,
-    val backgroundCacheKey: String? = null,
-    val skipGradient: Boolean = false,
-    val brandWordmarkRes: Int? = null
-)
-val LocalSplashBackground = compositionLocalOf { SplashBackground() }
-
 private const val SIDEBAR_AUTO_COLLAPSE_DELAY_MS = 3_000L
 private const val SIDEBAR_FOCUS_RECOVERY_ATTEMPTS = 15
 
 private const val MAX_SUPPORTED_FONT_SCALE = 1.15f
+
+/** Carries the active profile's picture choice down to the Cinema hero. */
+private class CinemaAvatarChoice(val avatarId: String?, val defaultImage: String?, val onChoose: (String?) -> Unit)
+
+private val LocalCinemaAvatarChoice =
+    androidx.compose.runtime.staticCompositionLocalOf<CinemaAvatarChoice?> { null }
 
 data class DrawerItem(
     val route: String,
@@ -273,6 +269,7 @@ private data class MainUiPrefs(
     val sidebarCollapsed: Boolean = false,
     val modernSidebarEnabled: Boolean = false,
     val modernSidebarBlurPref: Boolean = false,
+    val cinemaLayout: Boolean = false,
     val discoverLocation: DiscoverLocation? = null,
     val hideCalendar: Boolean = false,
     val smoothBringIntoViewEnabled: Boolean = true,
@@ -333,9 +330,6 @@ open class MainActivity : ComponentActivity() {
     lateinit var avatarRepository: AvatarRepository
 
     @Inject
-    lateinit var profileBackgroundRepository: com.nuvio.tv.data.remote.supabase.ProfileBackgroundRepository
-
-    @Inject
     lateinit var trailerPlayerPool: com.nuvio.tv.core.player.TrailerPlayerPool
 
     @Inject
@@ -376,7 +370,6 @@ open class MainActivity : ComponentActivity() {
 
     /** True until the first onResume after onCreate completes. */
     private var isFirstResumeAfterCreate = false
-    private var launchAnimation: LaunchAnimationState? = null
 
     @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun attachBaseContext(newBase: Context) {
@@ -396,14 +389,11 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    private var openingAnimation by mutableStateOf<OpeningAnimation?>(null)
+
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        val (animationRes, iconRes) = theme.obtainStyledAttributes(
-            intArrayOf(R.attr.launchAnimation, SplashR.attr.windowSplashScreenAnimatedIcon)
-        ).use {
-            it.getResourceId(0, 0) to it.getResourceId(1, R.drawable.ic_splash_logo)
-        }
-        val splashScreen = installSplashScreen()
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         isFirstResumeAfterCreate = true
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
@@ -424,12 +414,6 @@ open class MainActivity : ComponentActivity() {
             intentFlags = intent?.flags ?: 0
         )
         val launchContentId = intent?.getStringExtra("contentId")?.takeIf { isFreshLaunch }
-        if (isFreshLaunch && launchContentId == null && animationRes != 0 &&
-            intent?.action != Intent.ACTION_VIEW && intent?.data == null
-        ) {
-            launchAnimation = LaunchAnimationState(animationRes, iconRes)
-            splashScreen.setOnExitAnimationListener { it.remove() }
-        }
         val launchContentType = intent?.getStringExtra("contentType")
         val launchMode = intent?.getStringExtra("launchMode")
         val launchVideoId = intent?.getStringExtra("videoId")
@@ -447,12 +431,6 @@ open class MainActivity : ComponentActivity() {
             var startupSession by remember { mutableIntStateOf(0) }
             // Triggered immediately on profile click (before system confirms selection).
             var splashTriggered by remember { mutableStateOf(false) }
-            // Overrides splash background with the currently focused profile
-            // so the splash matches the profile selection background.
-            var focusedSplashColor by remember { mutableStateOf<String?>(null) }
-            var focusedSplashBgUrl by remember { mutableStateOf<String?>(null) }
-            var focusedSplashCacheKey by remember { mutableStateOf<String?>(null) }
-            var focusedSplashTheme by remember { mutableStateOf<AppTheme?>(null) }
             var onboardingCompletedThisSession by remember { mutableStateOf(false) }
             var onboardingProfileSyncInProgress by remember { mutableStateOf(false) }
             val hasSeenAuthQrFlow = remember(appOnboardingDataStore) {
@@ -477,11 +455,6 @@ open class MainActivity : ComponentActivity() {
 
             val activeProfileId by profileManager.activeProfileId.collectAsState()
             val startupSplashEnabled by profileManager.startupSplashEnabled.collectAsState()
-            val motionScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-            val intro = launchAnimation?.takeIf { startupSplashEnabled && motionScale?.scaleFactor != 0f }
-            LaunchedEffect(intro) {
-                if (intro == null) launchAnimation?.playing = false
-            }
             val startupLoadingState = remember(activeProfileId, startupSession) { StartupLoadingState() }
             var postStartupReady by remember { mutableStateOf(false) }
             LaunchedEffect(startupLoadingState.complete) {
@@ -540,10 +513,6 @@ open class MainActivity : ComponentActivity() {
                     if (authManager.authState.value is AuthState.FullAccount) {
                         startupSyncService.requestSyncNow()
                     }
-                    // Preload profile background catalog so the splash can show it
-                    activeProfile?.profileBackgroundId?.let {
-                        profileBackgroundRepository.loadSelectedAndPreload(it)
-                    }
                 }
             }
 
@@ -561,9 +530,20 @@ open class MainActivity : ComponentActivity() {
                 }
             }
 
-            val activeProfileAvatarImageUrl = remember(activeProfile, avatarCatalog) {
+            val account = authState as? AuthState.FullAccount
+            val defaultAvatar = remember(activeProfile, avatarCatalog, account) {
                 activeProfile?.avatarUrl?.takeIf { it.isNotBlank() }
                     ?: activeProfile?.avatarId?.let { avatarRepository.getAvatarImageUrl(it, avatarCatalog) }
+                    ?: account?.photoUrl
+            }
+            // A sidebar choice must never overwrite the synced profile photo.
+            val sidebarPrefs = remember { context.getSharedPreferences("sidebar_avatars", MODE_PRIVATE) }
+            val avatarKey = "${account?.userId ?: "local"}:$activeProfileId"
+            var sidebarAvatar by remember(avatarKey) { mutableStateOf(sidebarPrefs.getString(avatarKey, null)) }
+            val activeProfileAvatarImageUrl = when (val choice = sidebarAvatar) {
+                null -> defaultAvatar
+                "initial" -> null
+                else -> com.nuvio.tv.ui.components.AvatarPresets.imageUrl(context, choice) ?: defaultAvatar
             }
 
             val mainUiPrefsFlow = remember(
@@ -612,14 +592,16 @@ open class MainActivity : ComponentActivity() {
                     combine(
                         layoutPreferenceDataStore.discoverLocation,
                         layoutPreferenceDataStore.hideCalendar,
-                        ::Pair
+                        layoutPreferenceDataStore.selectedLayout,
+                        ::Triple
                     ),
-                ) { hasChosenLayout, sidebarCollapsed, modernSidebarEnabled, modernSidebarBlurPref, (discoverLocation, hideCalendar) ->
+                ) { hasChosenLayout, sidebarCollapsed, modernSidebarEnabled, modernSidebarBlurPref, (discoverLocation, hideCalendar, layout) ->
                     MainUiPrefs(
                         hasChosenLayout = hasChosenLayout,
                         sidebarCollapsed = sidebarCollapsed,
                         modernSidebarEnabled = modernSidebarEnabled,
                         modernSidebarBlurPref = modernSidebarBlurPref,
+                        cinemaLayout = layout == com.nuvio.tv.domain.model.HomeLayout.CINEMA,
                         discoverLocation = discoverLocation,
                         hideCalendar = hideCalendar,
                     )
@@ -656,6 +638,7 @@ open class MainActivity : ComponentActivity() {
                         sidebarCollapsed = layoutPrefs.sidebarCollapsed,
                         modernSidebarEnabled = layoutPrefs.modernSidebarEnabled,
                         modernSidebarBlurPref = layoutPrefs.modernSidebarBlurPref,
+                        cinemaLayout = layoutPrefs.cinemaLayout,
                         discoverLocation = layoutPrefs.discoverLocation,
                         hideCalendar = layoutPrefs.hideCalendar,
                         addonSetupSkipped = extraPrefs.addonSetupSkipped,
@@ -689,7 +672,9 @@ open class MainActivity : ComponentActivity() {
                 settingsUiStyle = mainUiPrefs.settingsUiStyle
             ) {
                 val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
-                val bringIntoViewSpec = if (mainUiPrefs.smoothBringIntoViewEnabled) {
+                val bringIntoViewSpec = if (mainUiPrefs.cinemaLayout) {
+                    NuvioScrollDefaults.cinemaScrollSpec
+                } else if (mainUiPrefs.smoothBringIntoViewEnabled) {
                     NuvioScrollDefaults.smoothScrollSpec
                 } else {
                     defaultBringIntoViewSpec
@@ -703,81 +688,6 @@ open class MainActivity : ComponentActivity() {
                 }
                 val highlighterEnabled = BuildConfig.IS_DEBUG_BUILD && mainUiPrefs.composeHighlighterEnabled
                 com.nuvio.tv.ui.util.RecompositionHighlighterFlag.enabled = highlighterEnabled
-                val profileBgSelection = resolveProfileBackgroundSelection(
-                    profile = activeProfile,
-                    entitlements = mainUiPrefs.memberAccess.entitlements
-                )
-                val profileBgCatalog by profileBackgroundRepository.catalog.collectAsState()
-                // Cache splash background in SharedPreferences so the splash
-                // can show the correct background on cold start when
-                // "remember last profile" skips the profile selection screen.
-                val splashPrefs = remember {
-                    context.getSharedPreferences("startup_splash", android.content.Context.MODE_PRIVATE)
-                }
-                val splashPreferencesReady = mainUiPrefs.hasChosenLayout != null && mainUiPrefs.experienceModeLoaded
-                val splashBackground = remember(
-                    profileBgSelection, profileBgCatalog, activeProfile, activeProfileId,
-                    focusedSplashColor, focusedSplashBgUrl, focusedSplashCacheKey,
-                    focusedSplashTheme, splashPreferencesReady, mainUiPrefs.theme
-                ) {
-                    val bgUrl = when (profileBgSelection) {
-                        is ProfileBackgroundSelection.Custom -> profileBgSelection.url
-                        is ProfileBackgroundSelection.Catalog -> {
-                            profileBgCatalog.firstOrNull { it.id == profileBgSelection.id }
-                                ?.imageFile?.toURI()?.toString()
-                        }
-                        else -> null
-                    }
-                    val colorHex = activeProfile?.avatarColorHex
-                    // Only overwrite bg_url when we have a real value or when
-                    // we know the profile has no background at all.
-                    if (splashPreferencesReady && colorHex != null) {
-                        splashPrefs.edit().putString("color_$activeProfileId", colorHex).apply()
-                    }
-                    if (splashPreferencesReady && bgUrl != null) {
-                        splashPrefs.edit()
-                            .putString("bg_url_$activeProfileId", bgUrl)
-                            .apply()
-                    } else if (splashPreferencesReady && profileBgSelection == null && activeProfile != null) {
-                        splashPrefs.edit()
-                            .remove("bg_url_$activeProfileId")
-                            .apply()
-                    }
-                    val activeTheme = mainUiPrefs.theme
-                    if (splashPreferencesReady && activeTheme != AppTheme.WHITE) {
-                        splashPrefs.edit().putString("theme_$activeProfileId", activeTheme.name).apply()
-                    } else if (splashPreferencesReady) {
-                        splashPrefs.edit().remove("theme_$activeProfileId").apply()
-                    }
-                    // Fall back to cached values only on cold start (no focused override)
-                    val hasFocusedOverride = focusedSplashColor != null
-                    val fallbackColor = if (colorHex == null && !hasFocusedOverride) splashPrefs.getString("color_$activeProfileId", null) else null
-                    val fallbackBg = if (
-                        bgUrl == null && !hasFocusedOverride && (!splashPreferencesReady || profileBgSelection != null)
-                    ) splashPrefs.getString("bg_url_$activeProfileId", null) else null
-                    val resolvedBgUrl = if (hasFocusedOverride) focusedSplashBgUrl else (bgUrl ?: fallbackBg)
-                    val skipGradient = !hasFocusedOverride && resolvedBgUrl == null &&
-                        profileBgSelection is ProfileBackgroundSelection.Catalog
-                    // Resolve branded logo: focused theme (profile screen) > active theme > cached theme > default
-                    val resolvedTheme = focusedSplashTheme
-                        ?: activeTheme.takeIf { splashPreferencesReady }
-                        ?: splashPrefs.getString("theme_$activeProfileId", null)
-                            ?.let { name -> AppTheme.entries.firstOrNull { it.name == name } }
-                        ?: AppTheme.WHITE
-                    SplashBackground(
-                        profileColorHex = if (hasFocusedOverride) focusedSplashColor else (colorHex ?: fallbackColor),
-                        backgroundUrl = resolvedBgUrl,
-                        backgroundCacheKey = if (hasFocusedOverride) focusedSplashCacheKey else when (profileBgSelection) {
-                            is ProfileBackgroundSelection.Catalog -> profileBgCatalog
-                                .firstOrNull { it.id == profileBgSelection.id }
-                                ?.let { "profile-background-${it.id}-v${it.assetVersion}" }
-                            is ProfileBackgroundSelection.Custom -> "custom-profile-background-${profileBgSelection.url}"
-                            null -> null
-                        },
-                        skipGradient = skipGradient,
-                        brandWordmarkRes = resolvedTheme.brandWordmarkResource
-                    )
-                }
                 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
                 val libraryMembershipLookup = remember {
                     val noLibraryMembership = com.nuvio.tv.core.tracking.LibraryMembershipLookup { _, _ -> false }
@@ -789,20 +699,20 @@ open class MainActivity : ComponentActivity() {
                 }.collectAsState(initial = com.nuvio.tv.core.tracking.LibraryMembershipLookup { _, _ -> false })
                 CompositionLocalProvider(
                     com.nuvio.tv.ui.components.LocalLibraryMembershipLookup provides libraryMembershipLookup,
+                    com.nuvio.tv.ui.theme.LocalCinemaStyle provides mainUiPrefs.cinemaLayout,
                     LocalDensity provides clampedFontScaleDensity,
                     LocalBringIntoViewSpec provides bringIntoViewSpec,
                     LocalFastHorizontalNavigationEnabled provides mainUiPrefs.fastHorizontalNavigationEnabled,
                     LocalRecompositionHighlighterEnabled provides highlighterEnabled,
                     LocalCardDepthStyle provides mainUiPrefs.cardDepthStyle,
-                    LocalLandscapePosterMode provides mainUiPrefs.landscapePosterMode,
+                    LocalLandscapePosterMode provides (mainUiPrefs.landscapePosterMode && !mainUiPrefs.cinemaLayout),
                     LocalAlwaysBackdropWithLogo provides mainUiPrefs.alwaysBackdropWithLogo,
                     LocalMemberAccess provides mainUiPrefs.memberAccess,
                     LocalAmbientIdleController provides ambientIdleController,
                     com.nuvio.tv.core.player.LocalTrailerPlayerPool provides trailerPlayerPool,
                     com.nuvio.tv.core.player.LocalBackgroundTrailerController provides backgroundTrailerController,
-                    LocalSplashBackground provides splashBackground,
                     LocalStartupLoadingState provides startupLoadingState,
-                    LocalStartupSplashEnabled provides startupSplashEnabled
+                    LocalStartupSplashEnabled provides (startupSplashEnabled && openingAnimation?.visible == true)
                 ) {
                 val transparentPlayerBackdrop = PlayerWindowBackdrop.isTransparentRequested
                 Surface(
@@ -819,9 +729,7 @@ open class MainActivity : ComponentActivity() {
                 ) {
                     // Wrap everything in a Box. This prevents any black flash between
                     // profile selection and the home content
-                    Box(modifier = Modifier.fillMaxSize().onPreviewKeyEvent {
-                        intro?.playing == true && it.key != Key.Back
-                    }) {
+                    Box(modifier = Modifier.fillMaxSize()) {
 
                     var startupDestination = StartupDestination.Loading
                     val surfaceContentReady = hasSeenAuthQrOnFirstLaunch != null &&
@@ -886,18 +794,6 @@ open class MainActivity : ComponentActivity() {
                             },
                             onProfileSelectionFailed = {
                                 splashTriggered = false
-                            },
-                            onProfileFocusChanged = { colorHex, bgUrl, cacheKey ->
-                                if (!splashTriggered) {
-                                    focusedSplashColor = colorHex
-                                    focusedSplashBgUrl = bgUrl
-                                    focusedSplashCacheKey = cacheKey
-                                }
-                            },
-                            onProfileThemeFocused = { theme ->
-                                if (!splashTriggered) {
-                                    focusedSplashTheme = theme
-                                }
                             },
                             onProfileSelected = {
                                 hasSelectedProfileThisSession = true
@@ -966,10 +862,11 @@ open class MainActivity : ComponentActivity() {
                             }
                         )
                     } else {
-                    val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
-                    val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
+                    // Cinema always uses the overlay sidebar and keeps it out of sight until opened.
+                    val sidebarCollapsed = mainUiPrefs.sidebarCollapsed || mainUiPrefs.cinemaLayout
+                    val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled || mainUiPrefs.cinemaLayout
                     val modernSidebarBlurEnabled =
-                        mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                        mainUiPrefs.modernSidebarBlurPref && !mainUiPrefs.cinemaLayout && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
                     val startDestination = when {
@@ -1189,6 +1086,7 @@ open class MainActivity : ComponentActivity() {
                         buildSet {
                             add(Screen.Home.route)
                             add(Screen.Search.route)
+                            add(Screen.LiveTv.route)
                             add(Screen.Library.route)
                             if (!hideCalendar) {
                                 add(Screen.Calendar.route)
@@ -1204,6 +1102,7 @@ open class MainActivity : ComponentActivity() {
                     val strNavDiscover = stringResource(R.string.nav_discover)
                     val strNavSearch = stringResource(R.string.nav_search)
                     val strNavLibrary = stringResource(R.string.nav_library)
+                    val strNavLiveTv = stringResource(R.string.nav_live_tv)
                     val strNavCalendar = stringResource(R.string.nav_calendar)
                     val strNavSettings = stringResource(R.string.nav_settings)
                     val drawerItems = remember(
@@ -1211,17 +1110,26 @@ open class MainActivity : ComponentActivity() {
                         strNavDiscover,
                         strNavSearch,
                         strNavLibrary,
+                        strNavLiveTv,
                         strNavCalendar,
                         strNavSettings,
                         discoverLocation,
-                        hideCalendar
+                        hideCalendar,
+                        mainUiPrefs.cinemaLayout
                     ) {
+                        val search = DrawerItem(
+                            route = Screen.Search.route,
+                            label = strNavSearch,
+                            iconRes = R.raw.sidebar_search
+                        )
                         buildList {
+                            // Search leads in the Cinema sidebar.
+                            if (mainUiPrefs.cinemaLayout) add(search)
                             add(
                                 DrawerItem(
                                     route = Screen.Home.route,
                                     label = strNavHome,
-                                    icon = Icons.Default.Home
+                                    icon = CinemaGlyphs.House
                                 )
                             )
                             if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
@@ -1229,15 +1137,16 @@ open class MainActivity : ComponentActivity() {
                                     DrawerItem(
                                         route = Screen.Discover.route,
                                         label = strNavDiscover,
-                                        icon = Icons.Default.Explore
+                                        icon = CinemaGlyphs.Compass
                                     )
                                 )
                             }
+                            if (!mainUiPrefs.cinemaLayout) add(search)
                             add(
                                 DrawerItem(
-                                    route = Screen.Search.route,
-                                    label = strNavSearch,
-                                    iconRes = R.raw.sidebar_search
+                                    route = Screen.LiveTv.route,
+                                    label = strNavLiveTv,
+                                    icon = CinemaGlyphs.LiveTv
                                 )
                             )
                             add(
@@ -1252,7 +1161,7 @@ open class MainActivity : ComponentActivity() {
                                     DrawerItem(
                                         route = Screen.Calendar.route,
                                         label = strNavCalendar,
-                                        icon = Icons.Default.CalendarMonth
+                                        icon = CinemaGlyphs.Calendar
                                     )
                                 )
                             }
@@ -1314,14 +1223,19 @@ open class MainActivity : ComponentActivity() {
                             startupSession++
                             splashTriggered = false
                             profileSwitchedManually = true
-                            focusedSplashColor = null
-                            focusedSplashBgUrl = null
-                            focusedSplashCacheKey = null
-                            focusedSplashTheme = null
                             hasSelectedProfileThisSession = false
                         }
+                        val avatarChoice = remember(avatarKey, sidebarAvatar, defaultAvatar) {
+                            CinemaAvatarChoice(sidebarAvatar, defaultAvatar) { id ->
+                                sidebarAvatar = id
+                                sidebarPrefs.edit().putString(avatarKey, id).apply()
+                            }
+                        }
                         Box(modifier = Modifier.fillMaxSize()) {
-                            CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
+                            CompositionLocalProvider(
+                                LocalNavViewModelStoreOwner provides navViewModelStoreOwner,
+                                LocalCinemaAvatarChoice provides avatarChoice
+                            ) {
                                 if (modernSidebarEnabled) {
                                     ModernSidebarScaffold(
                                         longPressBackHeld = longPressBackHeld,
@@ -1415,25 +1329,19 @@ open class MainActivity : ComponentActivity() {
                         complete = startupLoadingState.complete,
                         destination = startupDestination
                     )
-                    StartupSplashOverlay(
-                        showSplash = showSplash || intro?.playing == true,
-                        intro = intro,
-                        startupDestination = startupDestination,
-                        splashBackground = splashBackground,
-                        onSplashHidden = {
-                            focusedSplashColor = null
-                            focusedSplashBgUrl = null
-                            focusedSplashCacheKey = null
-                            focusedSplashTheme = null
-                        }
-                    )
+                    // OpeningAnimation owns the only launch artwork. Home reports readiness here.
+                    LaunchedEffect(showSplash, openingAnimation) {
+                        if (!showSplash) openingAnimation?.onContentReady()
+                    }
                     }
                 }
                 }
             }
         }
 
-        jankStats = JankStats.createAndTrack(window) { frameData ->
+        if (savedInstanceState == null) openingAnimation = OpeningAnimation.playOnce(this)
+
+        if (BuildConfig.IS_DEBUG_BUILD) jankStats = JankStats.createAndTrack(window) { frameData ->
             if (frameData.isJank) {
                 Log.w(
                     "JankStats",
@@ -1441,11 +1349,6 @@ open class MainActivity : ComponentActivity() {
                 )
             }
         }
-    }
-
-    override fun onEnterAnimationComplete() {
-        super.onEnterAnimationComplete()
-        launchAnimation?.windowEntered?.complete(Unit)
     }
 
     private fun runForegroundResumeSync() {
@@ -1459,6 +1362,9 @@ open class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-evaluate after attachment and on foreground returns, including HDMI mode changes.
+        // The player owns the display while video frame-rate matching is active.
+        window.decorView.post { com.nuvio.tv.core.player.FrameRateUtils.applyUiRefreshRate(this) }
         ambientIdleController.dismiss()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = true
         val firstResume = isFirstResumeAfterCreate
@@ -1529,6 +1435,7 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (openingAnimation?.consumeKey(event) == true) return true
         if (ambientIdleController.consumeKeyEvent(event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (longPressBackHeld.value) {
@@ -1619,14 +1526,6 @@ private fun LegacySidebarScaffold(
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val showSidebar = currentRoute in rootRoutes
-    val legacySidebarPresence by animateFloatAsState(
-        targetValue = if (showSidebar) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (showSidebar) NuvioMotion.tokens.durations.medium else 520,
-            easing = FastOutSlowInEasing
-        ),
-        label = "legacySidebarPresence"
-    )
 
     LaunchedEffect(currentRoute) {
         longPressBackHeld.value = false
@@ -1696,16 +1595,12 @@ private fun LegacySidebarScaffold(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = { drawerValue ->
-            if (showSidebar || legacySidebarPresence > 0.01f) {
+            if (showSidebar) {
                 val drawerWidth = if (drawerValue == DrawerValue.Open) openDrawerWidth else closedDrawerWidth
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .width(drawerWidth)
-                        .graphicsLayer {
-                            alpha = legacySidebarPresence
-                            translationX = -(1f - legacySidebarPresence) * 80.dp.toPx()
-                        }
                         .background(NuvioTheme.colors.Background)
                         .padding(NuvioTheme.spacing.card.outer)
                         .selectableGroup()
@@ -2076,17 +1971,50 @@ private fun ModernSidebarScaffold(
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
     var sidebarHasFocus by remember { mutableStateOf(false) }
-    val focusedDrawerIndexState = remember { mutableIntStateOf(-1) }
+    var focusedDrawerIndex by remember { mutableStateOf(-1) }
     var isFloatingPillIconOnly by remember { mutableStateOf(false) }
     val pillExpandRequestCountState = remember { mutableIntStateOf(0) }
     val keepFloatingPillExpanded = false
     val keepSidebarFocusDuringCollapse =
         isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
-    val hasSidebarProfileItem = showProfileSelector && activeProfileName.isNotEmpty()
+    val cinema = com.nuvio.tv.ui.theme.LocalCinemaStyle.current
+    val cinemaPlace = remember { CinemaPlace() }
+    var switcherOpen by remember { mutableStateOf(false) }
+    val hasSidebarProfileItem = (cinema || showProfileSelector) && activeProfileName.isNotEmpty()
     val sidebarTopBoundaryIndex = if (hasSidebarProfileItem) drawerItems.size else 0
+    val latestSwitchProfile by rememberUpdatedState(onSwitchProfile)
+    val avatarChoice = LocalCinemaAvatarChoice.current
+    // Opened from the profile picture: Back and Right return there instead of leaving the app.
+    var sidebarFromProfile by remember { mutableStateOf(false) }
+    LaunchedEffect(isSidebarExpanded) { if (!isSidebarExpanded) sidebarFromProfile = false }
+    // Shown for a single profile too: the picture can still be changed from here.
+    val cinemaProfile = remember(avatarChoice, activeProfileName, activeProfileColorHex, activeProfileAvatarImageUrl) {
+        if (activeProfileName.isNotEmpty()) {
+            CinemaProfile(
+                name = activeProfileName,
+                colorHex = activeProfileColorHex,
+                avatarImageUrl = activeProfileAvatarImageUrl,
+                avatarId = avatarChoice?.avatarId,
+                defaultImage = avatarChoice?.defaultImage,
+                onChooseAvatar = { avatarId -> avatarChoice?.onChoose?.invoke(avatarId) },
+                onSwitch = { latestSwitchProfile() },
+                onOpenSidebar = {
+                    if (!isSidebarExpanded) {
+                        sidebarFromProfile = true
+                        isSidebarExpanded = true
+                        sidebarCollapsePending = false
+                        pendingSidebarFocusRequest = true
+                    }
+                }
+            )
+        } else {
+            null
+        }
+    }
 
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
+            switcherOpen = false
             isSidebarExpanded = false
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
@@ -2116,7 +2044,7 @@ private fun ModernSidebarScaffold(
         }
     }
 
-    BackHandler(enabled = currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
+    BackHandler(enabled = currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !switcherOpen) {
         isSidebarExpanded = true
         sidebarCollapsePending = false
         pendingSidebarFocusRequest = true
@@ -2124,7 +2052,12 @@ private fun ModernSidebarScaffold(
 
     BackHandler(enabled = currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending) {
         if (longPressBackHeld.value) return@BackHandler
-        onExitApp()
+        if (sidebarFromProfile) {
+            pendingContentFocusTransfer = true
+            sidebarCollapsePending = true
+        } else {
+            onExitApp()
+        }
     }
 
     LaunchedEffect(sidebarCollapsePending, isSidebarExpanded, showSidebar) {
@@ -2135,7 +2068,7 @@ private fun ModernSidebarScaffold(
             sidebarCollapsePending = false
             return@LaunchedEffect
         }
-        delay(95L)
+        if (!cinema) delay(95L)
         isSidebarExpanded = false
         sidebarCollapsePending = false
     }
@@ -2159,17 +2092,7 @@ private fun ModernSidebarScaffold(
     val animationEasing = if (sidebarVisible) FastOutSlowInEasing else FastOutLinearInEasing
 
     val sidebarSlideX = NuvioTheme.spacing.none
-    // Slides the sidebar/pill in and out when moving between root and non-root routes.
-    val sidebarPresenceState = animateFloatAsState(
-        targetValue = if (showSidebar) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (showSidebar) NuvioMotion.tokens.durations.medium else 520,
-            easing = FastOutSlowInEasing
-        ),
-        label = "sidebarPresence"
-    )
-    val sidebarHasPresence by remember { derivedStateOf { sidebarPresenceState.value > 0.01f } }
-    val sidebarSurfaceAlphaState = animateFloatAsState(
+    val sidebarSurfaceAlpha by animateFloatAsState(
         targetValue = if (isSidebarExpanded) 1f else 0f,
         animationSpec = tween(durationMillis = if (isSidebarExpanded) 280 else 200, easing = animationEasing),
         label = "sidebarSurfaceAlpha"
@@ -2182,12 +2105,14 @@ private fun ModernSidebarScaffold(
     // Labels and icons are always at full size — the panel is rendered
     // complete and the open/close animation is purely graphicsLayer.
     val sidebarLabelAlpha = 1f
-    val sidebarExpandProgressState = sidebarTransition.animateFloat(
+    val sidebarExpandProgress by sidebarTransition.animateFloat(
         transitionSpec = {
             if (targetState) {
-                tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelIn, easing = FastOutSlowInEasing)
+                if (cinema) com.nuvio.tv.ui.theme.CinemaTokens.sidebarIn
+                else tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelIn, easing = FastOutSlowInEasing)
             } else {
-                tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelOut, easing = LinearOutSlowInEasing)
+                if (cinema) com.nuvio.tv.ui.theme.CinemaTokens.sidebarOut
+                else tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelOut, easing = LinearOutSlowInEasing)
             }
         },
         label = "sidebarExpandProgress"
@@ -2196,9 +2121,13 @@ private fun ModernSidebarScaffold(
     }
 
     // derivedStateOf prevents per-frame recomposition — only triggers when the boolean crosses the threshold
-    val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgressState.value > 0.2f } }
-    val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgressState.value > 0.01f } }
-    val sidebarShowCollapsedPill by remember { derivedStateOf { sidebarExpandProgressState.value < 0.98f } }
+    val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
+    val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgress > 0.01f } }
+    // One blurred still of the page, taken as the sidebar opens and dropped once it has closed.
+    val sidebarGlass = com.nuvio.tv.ui.components.rememberGlassSnapshot(
+        active = cinema && showSidebar && (isSidebarExpanded || sidebarShowExpandedPanel)
+    )
+    val sidebarShowCollapsedPill by remember { derivedStateOf { sidebarExpandProgress < 0.98f } }
 
     val sidebarIconScale = 1f
     val sidebarBloomScale = 1f
@@ -2256,8 +2185,10 @@ private fun ModernSidebarScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (shouldApplySidebarHaze) Modifier.hazeSource(state = sidebarHazeState)
-                    else Modifier
+                    when {
+                        shouldApplySidebarHaze -> Modifier.hazeSource(state = sidebarHazeState)
+                        else -> Modifier
+                    }
                 )
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
@@ -2297,7 +2228,7 @@ private fun ModernSidebarScaffold(
                     }
                 }
                 .onKeyEvent { keyEvent ->
-                    if (showSidebar && !isSidebarExpanded && keyEvent.type == KeyEventType.KeyDown) {
+                    if (showSidebar && !isSidebarExpanded && !switcherOpen && keyEvent.type == KeyEventType.KeyDown) {
                         if (!keepFloatingPillExpanded) {
                             when (keyEvent.key) {
                                 Key.DirectionDown -> isFloatingPillIconOnly = true
@@ -2328,30 +2259,39 @@ private fun ModernSidebarScaffold(
         ) {
             CompositionLocalProvider(
                 LocalSidebarExpanded provides isSidebarExpanded,
-                LocalContentFocusRequester provides contentFocusRequester
+                LocalContentFocusRequester provides contentFocusRequester,
+                LocalCinemaProfile provides cinemaProfile,
+                LocalCinemaPlace provides cinemaPlace
             ) {
                 NuvioNavHost(
                     navController = navController,
                     startDestination = startDestination,
-                    hideBuiltInHeaders = hideBuiltInHeaders
+                    hideBuiltInHeaders = hideBuiltInHeaders,
+                    discoverIsRoot = Screen.Discover.route in rootRoutes
                 )
             }
         }
 
-        if ((showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) || sidebarHasPresence) {
-            val panelShape = remember(sidebarTokens.panelRadius) {
-                RoundedCornerShape(sidebarTokens.panelRadius)
-            }
+        if (showSidebar && (cinema || sidebarVisible || sidebarShowExpandedPanel)) {
+            val panelShape = RoundedCornerShape(sidebarTokens.panelRadius)
             val showExpandedPanel = isSidebarExpanded || sidebarShowExpandedPanel
 
-            if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) Box(
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .width(openSidebarWidth)
-                    .padding(start = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, top = NuvioTheme.spacing.lg, bottom = NuvioTheme.spacing.md, end = NuvioTheme.spacing.sm)
+                    .then(
+                        if (cinema) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier
+                                .width(openSidebarWidth)
+                                .padding(start = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, top = NuvioTheme.spacing.lg, bottom = NuvioTheme.spacing.md, end = NuvioTheme.spacing.sm)
+                        }
+                    )
                     .graphicsLayer {
-                        val progress = sidebarExpandProgressState.value
-                        alpha = sidebarSurfaceAlphaState.value
+                        val progress = sidebarExpandProgress
+                        if (cinema) return@graphicsLayer
+                        alpha = sidebarSurfaceAlpha
                         val s = 0.92f + 0.08f * progress
                         scaleX = s
                         scaleY = s
@@ -2363,7 +2303,6 @@ private fun ModernSidebarScaffold(
                         if (!isSidebarExpanded || keyEvent.type != KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
                         }
-                        val focusedDrawerIndex = focusedDrawerIndexState.intValue
                         when (keyEvent.key) {
                             Key.DirectionUp -> {
                                 if (focusedDrawerIndex == sidebarTopBoundaryIndex) {
@@ -2377,7 +2316,14 @@ private fun ModernSidebarScaffold(
                             }
 
                             Key.DirectionDown -> {
-                                if (focusedDrawerIndex == drawerItems.lastIndex) {
+                                if (sidebarFromProfile &&
+                                    focusedDrawerIndex == sidebarTopBoundaryIndex &&
+                                    selectedDrawerRoute == Screen.Home.route
+                                ) {
+                                    pendingContentFocusTransfer = true
+                                    sidebarCollapsePending = true
+                                    true
+                                } else if (focusedDrawerIndex == drawerItems.lastIndex) {
                                     // Already at the bottom drawer item — stay put.
                                     true
                                 } else if (focusedDrawerIndex == drawerItems.size && hasSidebarProfileItem) {
@@ -2397,7 +2343,7 @@ private fun ModernSidebarScaffold(
                             Key.DirectionRight, Key.DirectionLeft -> {
                                 val collapseKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
                                 if (keyEvent.key == collapseKey) {
-                                    pendingContentFocusTransfer = false
+                                    pendingContentFocusTransfer = sidebarFromProfile
                                     sidebarCollapsePending = true
                                     true
                                 } else {
@@ -2409,32 +2355,57 @@ private fun ModernSidebarScaffold(
                         }
                     }
             ) {
-                if (showExpandedPanel) {
-                    ModernSidebarBlurPanel(
+                if (cinema || showExpandedPanel) {
+                    val panelItemClick: (String) -> Unit = { targetRoute ->
+                        keyboardController?.hide()
+                        onNavigate(targetRoute)
+                        navigateToDrawerRoute(
+                            navController = navController,
+                            currentRoute = currentRoute,
+                            targetRoute = targetRoute
+                        )
+                        pendingSidebarFocusRequest = false
+                        isSidebarExpanded = false
+                        sidebarCollapsePending = false
+                        pendingContentFocusTransfer = currentRoute == targetRoute
+                    }
+                    if (cinema) CinemaSidebar(
+                        progress = { sidebarExpandProgress },
+                        expanded = isSidebarExpanded,
+                        place = cinemaPlace,
+                        drawerItems = drawerItems,
+                        selectedDrawerRoute = selectedDrawerRoute,
+                        focusedIndex = focusedDrawerIndex,
+                        focusEnabled = keepSidebarFocusDuringCollapse && !switcherOpen,
+                        glass = sidebarGlass,
+                        drawerItemFocusRequesters = drawerItemFocusRequesters,
+                        onDrawerItemFocused = { focusedDrawerIndex = it },
+                        onDrawerItemClick = panelItemClick,
+                        profile = cinemaProfile,
+                        switcherOpen = switcherOpen,
+                        hasOtherProfiles = showProfileSelector,
+                        onOpenSwitcher = {
+                            switcherOpen = true
+                            isSidebarExpanded = false
+                            sidebarCollapsePending = false
+                        },
+                        onCloseSwitcher = {
+                            switcherOpen = false
+                            pendingContentFocusTransfer = true
+                        }
+                    ) else ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
                         keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
                         sidebarLabelAlpha = sidebarLabelAlpha,
                         sidebarIconScale = sidebarIconScale,
-                        sidebarExpandProgressState = sidebarExpandProgressState,
+                        sidebarExpandProgress = sidebarExpandProgress,
                         blurEnabled = modernSidebarBlurEnabled,
                         sidebarHazeState = sidebarHazeState,
                         panelShape = panelShape,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
-                        onDrawerItemFocused = { focusedDrawerIndexState.intValue = it },
-                        onDrawerItemClick = { targetRoute ->
-                            keyboardController?.hide()
-                            onNavigate(targetRoute)
-                            navigateToDrawerRoute(
-                                navController = navController,
-                                currentRoute = currentRoute,
-                                targetRoute = targetRoute
-                            )
-                            pendingSidebarFocusRequest = false
-                            isSidebarExpanded = false
-                            sidebarCollapsePending = false
-                            pendingContentFocusTransfer = currentRoute == targetRoute
-                        },
+                        onDrawerItemFocused = { focusedDrawerIndex = it },
+                        onDrawerItemClick = panelItemClick,
                         activeProfileName = activeProfileName,
                         activeProfileColorHex = activeProfileColorHex,
                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
@@ -2465,10 +2436,8 @@ private fun ModernSidebarScaffold(
                             )
                         }
                         .graphicsLayer {
-                            val progress = sidebarExpandProgressState.value
-                            val presence = sidebarPresenceState.value
-                            alpha = (1f - progress) * presence
-                            translationX = -(1f - presence) * 80.dp.toPx()
+                            val progress = sidebarExpandProgress
+                            alpha = 1f - progress
                             val s = 0.9f + (0.1f * (1f - progress))
                             scaleX = s
                             scaleY = s
@@ -2664,47 +2633,6 @@ private fun DrawerItemIcon(
             contentDescription = null,
             tint = iconTint,
             modifier = iconModifier
-        )
-    }
-}
-
-@Composable
-internal fun StartupSplashOverlay(
-    showSplash: Boolean,
-    startupDestination: StartupDestination,
-    splashBackground: SplashBackground,
-    intro: LaunchAnimationState? = null,
-    onSplashHidden: () -> Unit
-) {
-    val animatedSplashAlpha = animateFloatAsState(
-        targetValue = if (showSplash) 1f else 0f,
-        animationSpec = tween(if (showSplash) 0 else 400),
-        label = "startupSplashAlpha"
-    )
-    val splashVisible by remember(showSplash) {
-        derivedStateOf { showSplash || animatedSplashAlpha.value > 0f }
-    }
-    LaunchedEffect(splashVisible, showSplash, startupDestination) {
-        if (!splashVisible && !showSplash && startupDestination != StartupDestination.ProfileSelection) {
-            onSplashHidden()
-        }
-    }
-    if (splashVisible) {
-        val modifier = Modifier.graphicsLayer {
-            alpha = if (showSplash) 1f else animatedSplashAlpha.value
-        }
-        val initialLaunch = remember { intro?.playing == true }
-        if (initialLaunch && intro != null) {
-            LaunchAnimation(intro, fadingOut = !showSplash, modifier = modifier)
-            return
-        }
-        com.nuvio.tv.ui.components.StartupSplashScreen(
-            profileColorHex = splashBackground.profileColorHex,
-            profileBackgroundUrl = splashBackground.backgroundUrl,
-            backgroundCacheKey = splashBackground.backgroundCacheKey,
-            skipGradient = splashBackground.skipGradient,
-            brandWordmarkRes = splashBackground.brandWordmarkRes,
-            modifier = modifier
         )
     }
 }

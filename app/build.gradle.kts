@@ -180,8 +180,8 @@ android {
         buildConfigField("String", "SENTRY_DSN", buildConfigString(sentryDsn))
 
         // In-app updater (GitHub Releases)
-        buildConfigField("String", "GITHUB_OWNER", "\"NuvioMedia\"")
-        buildConfigField("String", "GITHUB_REPO", "\"NuvioTV\"")
+        buildConfigField("String", "GITHUB_OWNER", "\"b80279298-art\"")
+        buildConfigField("String", "GITHUB_REPO", "\"NuvioTVOIS\"")
     }
 
     flavorDimensions += "distribution"

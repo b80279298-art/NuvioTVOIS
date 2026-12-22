@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Nuvio</string>
+    <string name="app_name">Nuvio TV</string>
     <string name="tv_channel_continue_watching">Pokračovat ve sledování</string>
     <string name="type_movie">Film</string>
     <string name="type_movies">Filmy</string>
@@ -350,7 +350,7 @@
 
     <string name="about_title">O aplikaci</string>
     <string name="about_subtitle">Informace o aplikaci, aktualizace a právní odkazy</string>
-    <string name="about_made_with_love">Vytvořeno s ❤️ týmem Tapframe a přáteli</string>
+    <string name="about_made_with_love">Made by GadgetCue</string>
     <string name="about_version">Verze %1$s</string>
     <string name="about_check_updates">Zkontrolovat aktualizace</string>
     <string name="about_check_updates_subtitle">Stáhnout nejnovější verzi</string>

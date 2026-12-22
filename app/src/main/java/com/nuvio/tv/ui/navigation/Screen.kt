@@ -17,6 +17,7 @@ data class DetailEntryEpisodeFocus(val videoId: String, val season: Int, val epi
 
 sealed class Screen(val route: String) {
     data object Home : Screen("home")
+    data object LiveTv : Screen("live_tv")
     data object Detail : Screen("detail/{itemId}/{itemType}?addonBaseUrl={addonBaseUrl}&returnFocusSeason={returnFocusSeason}&returnFocusEpisode={returnFocusEpisode}&returnFocusAllowSeasonAdvance={returnFocusAllowSeasonAdvance}&returnToHomeOnBack={returnToHomeOnBack}&heroBackdropUrl={heroBackdropUrl}&playOnLoad={playOnLoad}&manualSelection={manualSelection}&entryVideoId={entryVideoId}&entrySeason={entrySeason}&entryEpisode={entryEpisode}") {
         private fun encode(value: String): String =
             URLEncoder.encode(value, "UTF-8").replace("+", "%20")
@@ -187,13 +188,30 @@ sealed class Screen(val route: String) {
     data object AuthQrSignIn : Screen("auth_qr_sign_in")
     data object SyncCodeGenerate : Screen("sync_code_generate")
     data object SyncCodeClaim : Screen("sync_code_claim")
-    data object CatalogSeeAll : Screen("catalog_see_all/{catalogId}/{addonId}/{type}?fromSearch={fromSearch}") {
+    data object CatalogSeeAll : Screen("catalog_see_all/{catalogId}/{addonId}/{type}?fromSearch={fromSearch}&collectionColour={collectionColour}") {
         private fun encode(value: String): String =
             URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+        fun collection(catalogId: String, addonId: String, type: String, colour: Int) =
+            createRoute(catalogId, addonId, type) + "&collectionColour=$colour"
 
         fun createRoute(catalogId: String, addonId: String, type: String, fromSearch: Boolean = false): String {
             return "catalog_see_all/${encode(catalogId)}/${encode(addonId)}/${encode(type)}?fromSearch=$fromSearch"
         }
+    }
+
+    /** A genre's or an add-on's own page. An add-on goes by a hash: its address can hold a key. */
+    data object CinemaShelves : Screen("cinema_shelves/{kind}/{value}/{title}/{colour}") {
+        private fun encode(value: String): String =
+            URLEncoder.encode(value.ifBlank { " " }, "UTF-8").replace("+", "%20")
+
+        fun genre(genre: String, name: String, colour: Int) =
+            "cinema_shelves/genre/${encode(genre)}/${encode(name)}/$colour"
+
+        fun movies(name: String) = "cinema_shelves/movies/movie/${encode(name)}/2"
+
+        fun addon(baseUrl: String, name: String) =
+            "cinema_shelves/addon/${baseUrl.hashCode()}/${encode(name)}/${(name.hashCode() and 0xFFFF)}"
     }
 
     data object Collections : Screen("collections")

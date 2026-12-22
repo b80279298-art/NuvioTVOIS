@@ -454,7 +454,7 @@ internal fun splitEagerHomeCatalogs(
 }
 
 internal fun CatalogDescriptor.shouldShowOnHome(): Boolean {
-    if (isSearchOnlyCatalog()) return false
+    if (isSearchOnlyCatalog() || needsIdList()) return false
     if (hasExplicitShowInHome) return showInHome
     return isHomeRequestEligible()
 }

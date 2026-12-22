@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.addon
 
+import com.nuvio.tv.ui.theme.CinemaGlyphs
+
 import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 
@@ -459,8 +461,10 @@ fun AddonManagerScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text(
                 text = stringResource(R.string.addon_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = if (showBuiltInHeader) NuvioTheme.colors.TextPrimary else Color.Transparent
+                style = MaterialTheme.typography.headlineLarge,
+                color = if (showBuiltInHeader) NuvioTheme.colors.TextPrimary else Color.Transparent,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
 
             if (viewModel.isReadOnly) {
@@ -841,7 +845,7 @@ internal fun AddonMessageOverlay(
                     horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
                 ) {
                     Icon(
-                        imageVector = if (isError) Icons.Default.Close else Icons.Default.Check,
+                        imageVector = if (isError) CinemaGlyphs.Close else CinemaGlyphs.Tick,
                         contentDescription = null,
                         tint = Color.White
                     )
@@ -898,7 +902,7 @@ private fun ManageFromPhoneCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.QrCode2,
+                    imageVector = CinemaGlyphs.Qr,
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = if (isFocused) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary
@@ -918,7 +922,7 @@ private fun ManageFromPhoneCard(
                 }
             }
             Icon(
-                imageVector = Icons.Default.PhoneAndroid,
+                imageVector = CinemaGlyphs.Phone,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = NuvioTheme.colors.TextSecondary
@@ -964,7 +968,7 @@ private fun RefreshAddonsEntryCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.Refresh,
+                    imageVector = CinemaGlyphs.Replay,
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = if (isFocused) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary
@@ -984,7 +988,7 @@ private fun RefreshAddonsEntryCard(
                 }
             }
             Icon(
-                imageVector = Icons.Default.Refresh,
+                imageVector = CinemaGlyphs.Replay,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = NuvioTheme.colors.TextSecondary
@@ -1088,7 +1092,7 @@ internal fun QrCodeOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = CinemaGlyphs.Close,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = NuvioTheme.colors.TextPrimary
@@ -1353,7 +1357,7 @@ internal fun ConfirmAddonChangesDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = CinemaGlyphs.Close,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                     tint = NuvioTheme.colors.TextPrimary
@@ -1572,7 +1576,7 @@ private fun AddonCardContent(
                         shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Delete,
+                            imageVector = CinemaGlyphs.Trash,
                             contentDescription = stringResource(R.string.cd_delete)
                         )
                     }
@@ -1674,7 +1678,7 @@ private fun AddonReorderButton(
         shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
     ) {
         Icon(
-            imageVector = Icons.Default.Reorder,
+            imageVector = CinemaGlyphs.Grip,
             contentDescription = stringResource(R.string.cd_reorder)
         )
     }

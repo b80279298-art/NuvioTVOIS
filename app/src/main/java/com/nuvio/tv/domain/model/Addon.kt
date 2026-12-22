@@ -70,6 +70,13 @@ data class CatalogDescriptor(
             normalizedName.isNotBlank() && normalizedName !in defaultedExtraNames
         }
     }
+
+    /**
+     * True for lists an app fills in with its own titles, such as Cinemeta's "Last videos", which
+     * need a required extra that only makes sense with a list of ids.
+     */
+    fun needsIdList(): Boolean =
+        extra.any { it.isRequired && it.options.isNullOrEmpty() && it.name.endsWith("ids", ignoreCase = true) }
 }
 
 @Immutable

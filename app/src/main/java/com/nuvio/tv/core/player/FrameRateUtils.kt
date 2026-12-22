@@ -178,6 +178,17 @@ object FrameRateUtils {
 
     private fun Display.Mode.toSpec() = DisplayModeSpec(modeId, physicalWidth, physicalHeight, refreshRate)
 
+    /**
+     * Interlaced video is shown one picture per field once the decoder deinterlaces it, so 25 and 30 fps
+     * interlaced needs 50 and 60 Hz. At the frame rate every second picture is dropped.
+     */
+    fun displayRateFor(frameRate: Float, interlaced: Boolean): Float =
+        if (interlaced && frameRate in 24.9f..30.1f) frameRate * 2f else frameRate
+
+    /** The display shows the frame rate of an interlaced 25 or 30 fps video instead of its field rate. */
+    fun isFrameRateNotFieldRate(refreshRate: Float, frameRate: Float): Boolean =
+        displayRateFor(frameRate, interlaced = true) != frameRate && matchesTargetRefresh(refreshRate, frameRate)
+
     private fun matchesTargetRefresh(refreshRate: Float, target: Float): Boolean {
         val tolerance = max(REFRESH_MATCH_MIN_TOLERANCE_HZ, target * 0.003f)
         return abs(refreshRate - target) <= tolerance
@@ -451,6 +462,37 @@ object FrameRateUtils {
             "Display mode polling timed out after ${SWITCH_TIMEOUT_MS}ms, using ${fallbackMode.refreshRate}Hz"
         )
         return DisplayModeSwitchResult(fallbackMode)
+    }
+
+    /** The fastest mode at the active resolution, or null when the screen already runs at it. */
+    internal fun fastestUiMode(active: DisplayModeSpec, modes: List<DisplayModeSpec>): DisplayModeSpec? =
+        modes
+            .filter { it.width == active.width && it.height == active.height }
+            .maxByOrNull { it.refreshRate }
+            // 59.94 and 60 are the same to the eye; a switch would only blank the screen.
+            ?.takeIf { it.refreshRate > active.refreshRate + 1f }
+
+    /**
+     * Runs the interface at the screen's fastest rate. Video still picks its own rate in
+     * [matchFrameRateAndWait], which comes back to this one when playback ends.
+     */
+    fun applyUiRefreshRate(activity: Activity) {
+        if (originalModeId != null) return
+        try {
+            val window = activity.window ?: return
+            val display = window.decorView.display ?: return
+            val fastest = fastestUiMode(display.mode.toSpec(), display.supportedModes.map { it.toSpec() })
+            if (fastest == null) {
+                Log.d(TAG, "Interface already at the screen's fastest rate: ${display.mode.refreshRate}Hz")
+                return
+            }
+            Log.d(TAG, "Interface rate ${display.mode.refreshRate}Hz -> ${fastest.refreshRate}Hz")
+            val layoutParams = window.attributes
+            layoutParams.preferredDisplayModeId = fastest.modeId
+            window.attributes = layoutParams
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not set the interface refresh rate", e)
+        }
     }
 
     fun cleanupDisplayListener() {
