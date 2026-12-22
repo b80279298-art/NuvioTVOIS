@@ -56,23 +56,38 @@ jobs:
           fi
 
       - name: Prepare CI signing config
+        env:
+          CI_KEYSTORE_BASE64: ${{ secrets.NUVIO_CI_KEYSTORE_BASE64 }}
+          CI_KEYSTORE_PASSWORD: ${{ secrets.NUVIO_CI_KEYSTORE_PASSWORD }}
+          CI_KEY_ALIAS: ${{ secrets.NUVIO_CI_KEY_ALIAS }}
+          CI_KEY_PASSWORD: ${{ secrets.NUVIO_CI_KEY_PASSWORD }}
         run: |
-          keytool -genkeypair \
-            -v \
-            -keystore "$RUNNER_TEMP/ci-debug.jks" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000
+          if [ -n "$CI_KEYSTORE_BASE64" ]; then
+            printf '%s' "$CI_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/ci-debug.jks"
+            store_password="$CI_KEYSTORE_PASSWORD"
+            key_alias="$CI_KEY_ALIAS"
+            key_password="$CI_KEY_PASSWORD"
+          else
+            keytool -genkeypair \
+              -v \
+              -keystore "$RUNNER_TEMP/ci-debug.jks" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+            store_password=android
+            key_alias=androiddebugkey
+            key_password=android
+          fi
 
           {
             echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/ci-debug.jks"
-            echo "NUVIO_RELEASE_KEY_ALIAS=androiddebugkey"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=android"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=android"
+            echo "NUVIO_RELEASE_KEY_ALIAS=$key_alias"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$key_password"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$store_password"
           } >> "$GITHUB_ENV"
 
       - name: Verify Usenet Android sidecars
