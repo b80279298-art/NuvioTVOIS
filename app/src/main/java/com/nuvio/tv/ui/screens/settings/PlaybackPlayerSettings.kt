@@ -31,6 +31,14 @@ internal fun PlaybackPlayerSection(
         enabled = !usesExternalPlayer,
         onClick = { onOpenDialog(PlaybackDialog.INTERNAL_ENGINE) }
     )
+    if (!usesExternalPlayer && settings.usesMpvEngine) {
+        SettingsActionRow(
+            title = stringResource(R.string.playback_mpv_config),
+            subtitle = stringResource(R.string.playback_mpv_config_sub),
+            value = null,
+            onClick = { onOpenDialog(PlaybackDialog.MPV_CONFIG) }
+        )
+    }
     // Excludes falling back to the next source: both react to the same failure. Only the switch
     // that is off is locked, so both stay reachable if both ended up on.
     val blockedBySourceFallback = settings.streamAutoPlayFallbackActive && !settings.autoSwitchInternalPlayerOnError

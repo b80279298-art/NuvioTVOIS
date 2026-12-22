@@ -819,6 +819,23 @@
     <string name="playback_internal_player_engine">Internal Engine</string>
     <string name="playback_engine_exoplayer">ExoPlayer</string>
     <string name="playback_engine_mvplayer">Libmpv (Beta)</string>
+    <string name="playback_mpv_config">mpv.conf</string>
+    <string name="playback_mpv_config_sub">Extra Libmpv options, like buffer and cache sizes.</string>
+    <string name="mpv_config_title">Edit mpv.conf</string>
+    <string name="mpv_config_subtitle">Buffer options are applied on top of the app defaults. Options the app controls are rejected.</string>
+    <string name="mpv_config_placeholder">One option per line, e.g. demuxer-max-bytes=512MiB</string>
+    <string name="mpv_config_restore">Restore default</string>
+    <string name="mpv_config_restore_hint">Editor cleared. Tap Save to apply the default.</string>
+    <string name="mpv_config_problem_line">Line %1$d: %2$s</string>
+    <string name="mpv_config_issue_syntax">use key=value</string>
+    <string name="mpv_config_issue_not_supported">not supported, this line is ignored</string>
+    <string name="mpv_config_issue_app_managed">controlled by the app, remove this line</string>
+    <string name="mpv_config_issue_blocked">blocked for playback safety, remove this line</string>
+    <string name="mpv_config_issue_invalid_value">invalid value</string>
+    <string name="mpv_config_issue_duplicate">duplicate option, the last one wins</string>
+    <string name="mpv_config_issue_cache_disabled">cache=no can make P2P and HTTP streams stall</string>
+    <string name="mpv_config_issue_cache_too_small">very small cache, streams may stall</string>
+    <string name="mpv_config_issue_cache_too_large">large cache, may use a lot of memory</string>
     <string name="playback_auto_switch_internal_player_on_error">Auto-switch engine on startup error</string>
     <string name="playback_auto_switch_internal_player_on_error_sub">If stream startup fails, switch between ExoPlayer and libmpv automatically.</string>
     <string name="playback_auto_switch_internal_player_blocked_by_fallback">Turn off fallback to next matching source to use this.</string>
