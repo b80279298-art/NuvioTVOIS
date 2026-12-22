@@ -140,6 +140,7 @@ internal fun PlaybackSettingsDialogs(
             },
             onDismiss = onDismiss
         )
+        PlaybackDialog.MPV_CONFIG -> MpvConfigEditorDialog(onDismiss = onDismiss)
         PlaybackDialog.P2P_CONSENT -> P2pConsentDialog(
             onEnableP2p = {
                 onUpdate { setP2pEnabled(true) }

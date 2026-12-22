@@ -5,7 +5,9 @@ import android.util.AttributeSet
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import com.nuvio.tv.core.player.MpvUserConfigStore
 import `is`.xyz.mpv.MPV
+import java.io.File
 
 abstract class NuvioBaseMpvView(context: Context, attrs: AttributeSet?) : SurfaceView(context, attrs),
     SurfaceHolder.Callback {
@@ -24,6 +26,9 @@ abstract class NuvioBaseMpvView(context: Context, attrs: AttributeSet?) : Surfac
         mpv.setCacheDir(cacheDir)
         initOptions()
         postInitOptions()
+        // After the app options on purpose: buffer settings from mpv.conf must win, everything
+        // the app controls is filtered out by the store.
+        MpvUserConfigStore.applyTo(mpv, File(configDir))
         mpv.setOptionString("force-window", "no")
         mpv.setOptionString("idle", "once")
         holder.addCallback(this)

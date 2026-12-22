@@ -819,6 +819,23 @@
     <string name="playback_internal_player_engine">Reprodutor interno</string>
     <string name="playback_engine_exoplayer">ExoPlayer</string>
     <string name="playback_engine_mvplayer">Libmpv (Beta)</string>
+    <string name="playback_mpv_config">mpv.conf</string>
+    <string name="playback_mpv_config_sub">Opções extras do Libmpv, como buffer e cache.</string>
+    <string name="mpv_config_title">Editar mpv.conf</string>
+    <string name="mpv_config_subtitle">As opções de buffer valem por cima dos padrões do app. Opções controladas pelo app são recusadas.</string>
+    <string name="mpv_config_placeholder">Uma opção por linha, ex.: demuxer-max-bytes=512MiB</string>
+    <string name="mpv_config_restore">Restaurar padrão</string>
+    <string name="mpv_config_restore_hint">Editor limpo. Toque em Salvar para aplicar o padrão.</string>
+    <string name="mpv_config_problem_line">Linha %1$d: %2$s</string>
+    <string name="mpv_config_issue_syntax">use chave=valor</string>
+    <string name="mpv_config_issue_not_supported">não suportada, esta linha é ignorada</string>
+    <string name="mpv_config_issue_app_managed">controlada pelo app, remova esta linha</string>
+    <string name="mpv_config_issue_blocked">bloqueada por segurança da reprodução, remova esta linha</string>
+    <string name="mpv_config_issue_invalid_value">valor inválido</string>
+    <string name="mpv_config_issue_duplicate">opção duplicada, a última vale</string>
+    <string name="mpv_config_issue_cache_disabled">cache=no pode travar streams P2P e HTTP</string>
+    <string name="mpv_config_issue_cache_too_small">cache muito pequeno, streams podem travar</string>
+    <string name="mpv_config_issue_cache_too_large">cache grande, pode usar muita memória</string>
     <string name="playback_auto_switch_internal_player_on_error">Trocar de player automaticamente se houver erro ao iniciar</string>
     <string name="playback_auto_switch_internal_player_on_error_sub">Se a reprodução não iniciar, alternar automaticamente entre ExoPlayer e libmpv</string>
     <string name="playback_auto_switch_internal_player_blocked_by_fallback">Desative a alternativa para a próxima fonte correspondente para usar isto.</string>
