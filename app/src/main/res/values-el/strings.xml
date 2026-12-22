@@ -1,5 +1,5 @@
 <resources>
-  <string name="app_name">Nuvio</string>
+  <string name="app_name">Nuvio TV</string>
   <string name="tv_channel_continue_watching">Συνέχεια παρακολούθησης</string>
   <string name="type_movie">Ταινία</string>
   <string name="type_movies">Ταινίες</string>
@@ -396,7 +396,7 @@
   <!-- AboutScreen -->
   <string name="about_title">Σχετικά</string>
   <string name="about_subtitle">Πληροφορίες εφαρμογής, ενημερώσεις και νομικοί σύνδεσμοι</string>
-  <string name="about_made_with_love">Δημιουργήθηκε με ❤️ από την Tapframe και φίλους</string>
+  <string name="about_made_with_love">Made by GadgetCue</string>
   <string name="about_version">Έκδοση %1$s</string>
   <string name="about_check_updates">Έλεγχος ενημερώσεων</string>
   <string name="about_check_updates_subtitle">Λήψη τελευταίας έκδοσης</string>

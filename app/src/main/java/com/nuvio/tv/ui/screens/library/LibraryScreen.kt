@@ -1,5 +1,26 @@
 package com.nuvio.tv.ui.screens.library
 
+import com.nuvio.tv.ui.theme.CinemaGlyphs
+import com.nuvio.tv.ui.components.CinemaFilterOption as LibraryOption
+import com.nuvio.tv.ui.components.CinemaFilterPicker
+import com.nuvio.tv.ui.util.dpadRepeatThrottle
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import com.nuvio.tv.ui.screens.detail.CinemaShelf
+import com.nuvio.tv.ui.screens.home.cinema.CinemaCatalogCard
+import com.nuvio.tv.ui.screens.home.cinema.CinemaRowKind
+import com.nuvio.tv.ui.screens.home.cinema.LocalCinemaPlace
+import com.nuvio.tv.ui.theme.CinemaTokens
+import com.nuvio.tv.ui.theme.LocalCinemaStyle
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -34,7 +55,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.DropdownMenu
+import com.nuvio.tv.ui.components.NuvioDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.getValue
@@ -52,6 +73,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -109,7 +131,6 @@ import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.localizedGenreLabel
-import com.nuvio.tv.ui.util.restoreGridFocus
 import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
@@ -117,23 +138,6 @@ import androidx.compose.ui.text.TextStyle
 import com.nuvio.tv.R
 
 private const val KEY_REPEAT_THROTTLE_MS = 80L
-
-// A requester can be attached before its card is ready to accept focus.
-internal suspend fun requestLibraryFocus(
-    attempts: Int = 2,
-    retryDelayMs: Long = 16,
-    request: () -> Boolean
-): Boolean {
-    repeat(attempts) { attempt ->
-        if (attempt > 0) delay(retryDelayMs)
-        try {
-            if (request()) return true
-        } catch (_: IllegalStateException) {
-            // Lazy grid hasn't attached the requester yet.
-        }
-    }
-    return false
-}
 
 private enum class LibraryViewMode {
     Saved,
@@ -147,7 +151,7 @@ private fun localizedTypeLabel(key: String): String = when (key.lowercase()) {
     else -> localizedContentType(key)
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel(),
@@ -168,21 +172,24 @@ fun LibraryScreen(
     val servers by serversViewModel.servers.collectAsState()
     val serverShelves by serversViewModel.shelves.collectAsState()
     val hasServers = servers.enabledConnections.isNotEmpty()
-    val viewModes = remember(hasServers) {
-        LibraryViewMode.entries.filter { it != LibraryViewMode.Servers || hasServers }
-    }
+    val viewModes = LibraryViewMode.entries.filter { it != LibraryViewMode.Servers || hasServers }
     val viewMode = selectedViewMode.takeIf { it in viewModes } ?: LibraryViewMode.Saved
     var activeCloudItem by remember { mutableStateOf<CloudLibraryItem?>(null) }
     var pendingCloudPlayback by remember { mutableStateOf<CloudLibraryPlaybackInfo?>(null) }
     var showCloudPlayerChoice by remember { mutableStateOf(false) }
     val primaryFocusRequester = remember { FocusRequester() }
     val selectorFocusRequester = remember { FocusRequester() }
+    val cinema = LocalCinemaStyle.current
+    // Keep the mode tabs and filters at the top on first entry.
     val gridState = rememberLazyGridState()
+    val cinemaPosters = cinema && viewMode == LibraryViewMode.Saved && uiState.visibleItems.isNotEmpty()
+    // -1 while the tools above the posters have focus.
+    var cinemaRow by rememberSaveable { mutableStateOf(-1) }
+    var cinemaTarget by remember { mutableStateOf<Any?>(null) }
     var pendingPrimaryFocus by remember { mutableStateOf(true) }
     var serverFocusTarget by remember {
         mutableStateOf(serversViewModel.focusedShelfKey?.let { key -> serversViewModel.focusedIndexes[key]?.let { key to it } })
     }
-    // Only read this in effects and focus callbacks, never on every grid recomposition.
     var lastFocusedPosterKey by rememberSaveable { mutableStateOf<String?>(null) }
     val visibleItemKeys = remember(uiState.visibleItems) {
         uiState.visibleItems.map { "${it.type}:${it.id}" }
@@ -191,7 +198,7 @@ fun LibraryScreen(
         visibleItemKeys.withIndex().associate { (index, key) -> key to index }
     }
     val posterFocusRequesters = remember(visibleItemKeys) {
-        mutableMapOf<String, FocusRequester>()
+        visibleItemKeys.associateWith { FocusRequester() }
     }
     val layoutDirection = LocalLayoutDirection.current
     val firstVisiblePosterKey = visibleItemKeys.firstOrNull()
@@ -202,13 +209,11 @@ fun LibraryScreen(
             keys.firstOrNull() // First in logical order = leftmost in LTR
         }
     }
-    val posterCardStyle = remember(uiState.posterCardWidthDp, uiState.posterCardCornerRadiusDp) {
-        PosterCardDefaults.Style.copy(
-            width = uiState.posterCardWidthDp.dp,
-            height = (uiState.posterCardWidthDp * 3 / 2).dp,
-            cornerRadius = uiState.posterCardCornerRadiusDp.dp
-        )
-    }
+    val posterCardStyle = if (cinema) LibraryPoster else PosterCardDefaults.Style.copy(
+        width = uiState.posterCardWidthDp.dp,
+        height = (uiState.posterCardWidthDp * 3 / 2).dp,
+        cornerRadius = uiState.posterCardCornerRadiusDp.dp
+    )
 
     val routeCloudPlayback: (CloudLibraryPlaybackInfo) -> Unit = { info ->
         scope.launch {
@@ -248,21 +253,30 @@ fun LibraryScreen(
         if (!uiState.isLoading && pendingPrimaryFocus) {
             val restoreKey = lastFocusedPosterKey
             val restoreIndex = restoreKey?.let { visibleItemIndexByKey[it] }
-            val restoreRequester = if (restoreIndex != null && restoreKey != null) {
-                posterFocusRequesters.getOrPut(restoreKey) { FocusRequester() }
-            } else {
-                null
-            }
+            val restoreRequester = restoreKey?.let { posterFocusRequesters[it] }
 
             var focused = false
             if (restoreIndex != null && restoreRequester != null) {
                 if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
-                    runCatching { gridState.scrollToItem(restoreIndex) }
+                    runCatching { gridState.scrollToItem(if (cinema) restoreIndex + 1 else restoreIndex) }
                 }
-                focused = requestLibraryFocus { restoreRequester.requestFocus() }
+                focused = runCatching { restoreRequester.requestFocus() }.isSuccess
+                if (!focused) {
+                    delay(16)
+                    focused = runCatching { restoreRequester.requestFocus() }.isSuccess
+                }
+            }
+
+            if (!focused && cinemaPosters && restoreKey != null) {
+                runCatching { gridState.scrollToItem(1) }
+                focused = posterFocusRequesters[firstVisiblePosterKey]?.requestFocusAfterFrames(frames = 1) == true
             }
             if (!focused) {
-                requestLibraryFocus { primaryFocusRequester.requestFocus() }
+                focused = runCatching { primaryFocusRequester.requestFocus() }.isSuccess
+            }
+            if (!focused) {
+                delay(16)
+                runCatching { primaryFocusRequester.requestFocus() }
             }
             pendingPrimaryFocus = false
         }
@@ -271,9 +285,15 @@ fun LibraryScreen(
     LaunchedEffect(uiState.sortSelectionVersion, firstVisiblePosterKey) {
         if (uiState.sortSelectionVersion <= 0L) return@LaunchedEffect
         val targetKey = firstVisiblePosterKey ?: return@LaunchedEffect
-        runCatching { gridState.scrollToItem(0) }
-        val targetRequester = posterFocusRequesters.getOrPut(targetKey) { FocusRequester() }
-        requestLibraryFocus(attempts = 6, retryDelayMs = 24) { targetRequester.requestFocus() }
+        runCatching { gridState.scrollToItem(if (cinemaPosters) 1 else 0) }
+        var focused = false
+        repeat(6) {
+            focused = posterFocusRequesters[targetKey]
+                ?.let { requester -> runCatching { requester.requestFocus() }.isSuccess }
+                ?: false
+            if (focused) return@LaunchedEffect
+            delay(24)
+        }
     }
 
     if (uiState.isLoading) {
@@ -310,25 +330,142 @@ fun LibraryScreen(
         return
     }
 
+    androidx.activity.compose.BackHandler(enabled = cinemaPosters && cinemaRow >= 0 && expandedPicker == null) {
+        scope.launch {
+            gridState.animateScrollToItem(0)
+            if (!selectorFocusRequester.requestFocusAfterFrames()) primaryFocusRequester.requestFocusAfterFrames()
+        }
+    }
     val lastKeyRepeatTime = remember { longArrayOf(0L) }
 
     val globalLandscape = com.nuvio.tv.ui.components.LocalLandscapePosterMode.current
 
+    val modesRow: @Composable () -> Unit = {
+        LibraryViewModeRow(
+            modes = viewModes,
+            selectedMode = viewMode,
+            primaryFocusRequester = primaryFocusRequester,
+            onSelected = { mode ->
+                selectedViewMode = mode
+                expandedPicker = null
+            },
+            // Refresh belongs to the cloud view only, pinned right in line with the tabs.
+            trailing = if (viewMode == LibraryViewMode.Cloud) {
+                {
+                    Button(
+                        onClick = viewModel::refreshCloudLibrary,
+                        enabled = !uiState.cloudLibrary.isRefreshing,
+                        colors = ButtonDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            contentColor = NuvioTheme.colors.TextPrimary
+                        )
+                    ) {
+                        Text(
+                            if (uiState.cloudLibrary.isRefreshing) {
+                                stringResource(R.string.library_syncing_btn)
+                            } else {
+                                stringResource(R.string.cloud_library_refresh)
+                            }
+                        )
+                    }
+                }
+            } else {
+                null
+            }
+        )
+    }
+    val selectorsRow: @Composable () -> Unit = {
+        LibrarySelectorsRow(
+            sourceMode = uiState.sourceMode,
+            listTabs = uiState.listTabs,
+            typeTabs = uiState.availableTypeTabs,
+            sortOptions = uiState.availableSortOptions,
+            genres = uiState.availableGenres,
+            years = uiState.availableYears,
+            selectedListKey = uiState.selectedListKey,
+            selectedTypeTab = uiState.selectedTypeTab,
+            selectedSortOption = uiState.selectedSortOption,
+            selectedGenre = uiState.selectedGenre,
+            selectedYear = uiState.selectedYear,
+            selectedWatchedFilter = uiState.selectedWatchedFilter,
+            primaryFocusRequester = selectorFocusRequester,
+            upFocusRequester = primaryFocusRequester,
+            expandedPicker = expandedPicker,
+            onExpandedChange = { picker, shouldExpand ->
+                expandedPicker = if (shouldExpand) picker else null
+            },
+            onSelectList = { key ->
+                viewModel.onSelectListTab(key)
+                expandedPicker = null
+            },
+            onSelectType = { type ->
+                viewModel.onSelectTypeTab(type)
+                expandedPicker = null
+            },
+            onSelectSort = { sort ->
+                viewModel.onSelectSortOption(sort)
+                expandedPicker = null
+            },
+            onSelectGenre = { key ->
+                viewModel.onSelectGenre(key)
+                expandedPicker = null
+            },
+            onSelectYear = { key ->
+                viewModel.onSelectYear(key)
+                expandedPicker = null
+            },
+            onSelectWatchedFilter = { filter ->
+                viewModel.onSelectWatchedFilter(filter)
+                expandedPicker = null
+            }
+        )
+    }
+    val actionsRow: @Composable () -> Unit = {
+        LibraryActionsRow(
+            pending = uiState.pendingOperation,
+            isSyncing = uiState.isSyncing,
+            showManageLists = uiState.listManagement != null,
+            onManageLists = viewModel::onOpenManageLists,
+            onRefresh = viewModel::onRefresh
+        )
+    }
+    val hasActions = uiState.listManagement != null && uiState.isSourceAvailable
+
+    if (cinema) {
+        LibraryPageMotion(gridState, cinemaPosters, cinemaRow, cinemaTarget)
+    }
+    val stillSpec = remember {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
+        }
+    }
+    val usualSpec = LocalBringIntoViewSpec.current
+
+    CompositionLocalProvider(LocalBringIntoViewSpec provides if (cinemaPosters) stillSpec else usualSpec) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(
-            minSize = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
-        ),
+        columns = if (cinema) {
+            GridCells.FixedSize(LibraryPoster.width)
+        } else {
+            GridCells.Adaptive(
+                minSize = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
+            )
+        },
         state = gridState,
         modifier = Modifier
             .fillMaxSize()
-            .background(NuvioTheme.colors.Background)
-            .restoreGridFocus {
-                val key = lastFocusedPosterKey?.takeIf { it in visibleItemIndexByKey } ?: firstVisibleCardKey
-                key?.let { posterFocusRequesters[it] }
+            .background(if (cinema) CinemaTokens.Page else NuvioTheme.colors.Background)
+            .focusRestorer {
+                val lastKey = lastFocusedPosterKey
+                (if (lastKey != null && lastKey in posterFocusRequesters) {
+                    posterFocusRequesters[lastKey]
+                } else {
+                    posterFocusRequesters[firstVisibleCardKey]
+                }) ?: FocusRequester()
             }
+            .then(if (cinema) Modifier.dpadRepeatThrottle() else Modifier)
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
-                if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount > 0) {
+                if (!cinema && native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount > 0) {
                     val now = System.currentTimeMillis()
                     if (now - lastKeyRepeatTime[0] < KEY_REPEAT_THROTTLE_MS) {
                         return@onPreviewKeyEvent true
@@ -337,11 +474,21 @@ fun LibraryScreen(
                 }
                 false
             },
-        contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = NuvioTheme.spacing.xl, bottom = NuvioTheme.spacing.xxl),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+        contentPadding = if (cinema) {
+            PaddingValues(
+                start = CinemaTokens.SideMargin,
+                end = CinemaTokens.SideMargin,
+                top = LibraryTop,
+                // Room for the last row to come up to its place.
+                bottom = if (cinemaPosters) 330.dp else 60.dp
+            )
+        } else {
+            PaddingValues(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = NuvioTheme.spacing.xl, bottom = NuvioTheme.spacing.xxl)
+        },
+        horizontalArrangement = Arrangement.spacedBy(if (cinema) CinemaTokens.CardGap else NuvioTheme.spacing.md),
+        verticalArrangement = Arrangement.spacedBy(if (cinema) 24.5.dp else NuvioTheme.spacing.lg)
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        if (!cinema) item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -372,98 +519,39 @@ fun LibraryScreen(
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            LibraryViewModeRow(
-                modes = viewModes,
-                selectedMode = viewMode,
-                primaryFocusRequester = primaryFocusRequester,
-                onSelected = { mode ->
-                    selectedViewMode = mode
-                    expandedPicker = null
-                },
-                // Refresh belongs to the cloud view only, pinned right in line with the tabs.
-                trailing = if (viewMode == LibraryViewMode.Cloud) {
-                    {
-                        Button(
-                            onClick = viewModel::refreshCloudLibrary,
-                            enabled = !uiState.cloudLibrary.isRefreshing,
-                            colors = ButtonDefaults.colors(
-                                containerColor = NuvioTheme.colors.BackgroundCard,
-                                contentColor = NuvioTheme.colors.TextPrimary
-                            )
-                        ) {
-                            Text(
-                                if (uiState.cloudLibrary.isRefreshing) {
-                                    stringResource(R.string.library_syncing_btn)
-                                } else {
-                                    stringResource(R.string.cloud_library_refresh)
+        if (cinema) {
+            item(key = "cinema_tools", span = { GridItemSpan(maxLineSpan) }) {
+                val shown = animateFloatAsState(
+                    if (cinemaPosters && cinemaRow >= 0) 0f else 1f, CinemaTokens.libraryFade, label = "libraryTools"
+                )
+                CompositionLocalProvider(LocalBringIntoViewSpec provides usualSpec) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .graphicsLayer { alpha = shown.value }
+                            .onFocusChanged {
+                                if (it.hasFocus) {
+                                    cinemaRow = -1
+                                    cinemaTarget = "cinema_tools"
                                 }
-                            )
+                            }
+                    ) {
+                        modesRow()
+                        if (viewMode == LibraryViewMode.Saved) {
+                            selectorsRow()
+                            if (hasActions) actionsRow()
                         }
                     }
-                } else {
-                    null
                 }
-            )
+            }
+        } else {
+            item(span = { GridItemSpan(maxLineSpan) }) { modesRow() }
         }
 
         if (viewMode == LibraryViewMode.Saved) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LibrarySelectorsRow(
-                    listTabs = uiState.listTabs,
-                    typeTabs = uiState.availableTypeTabs,
-                    sortOptions = uiState.availableSortOptions,
-                    genres = uiState.availableGenres,
-                    years = uiState.availableYears,
-                    selectedListKey = uiState.selectedListKey,
-                    selectedTypeTab = uiState.selectedTypeTab,
-                    selectedSortOption = uiState.selectedSortOption,
-                    selectedGenre = uiState.selectedGenre,
-                    selectedYear = uiState.selectedYear,
-                    selectedWatchedFilter = uiState.selectedWatchedFilter,
-                    primaryFocusRequester = selectorFocusRequester,
-                    upFocusRequester = primaryFocusRequester,
-                    expandedPicker = expandedPicker,
-                    onExpandedChange = { picker, shouldExpand ->
-                        expandedPicker = if (shouldExpand) picker else null
-                    },
-                    onSelectList = { key ->
-                        viewModel.onSelectListTab(key)
-                        expandedPicker = null
-                    },
-                    onSelectType = { type ->
-                        viewModel.onSelectTypeTab(type)
-                        expandedPicker = null
-                    },
-                    onSelectSort = { sort ->
-                        viewModel.onSelectSortOption(sort)
-                        expandedPicker = null
-                    },
-                    onSelectGenre = { key ->
-                        viewModel.onSelectGenre(key)
-                        expandedPicker = null
-                    },
-                    onSelectYear = { key ->
-                        viewModel.onSelectYear(key)
-                        expandedPicker = null
-                    },
-                    onSelectWatchedFilter = { filter ->
-                        viewModel.onSelectWatchedFilter(filter)
-                        expandedPicker = null
-                    }
-                )
-            }
-
-            if (uiState.listManagement != null && uiState.isSourceAvailable) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    LibraryActionsRow(
-                        pending = uiState.pendingOperation,
-                        isSyncing = uiState.isSyncing,
-                        showManageLists = uiState.listManagement != null,
-                        onManageLists = viewModel::onOpenManageLists,
-                        onRefresh = viewModel::onRefresh
-                    )
-                }
+            if (!cinema) {
+                item(span = { GridItemSpan(maxLineSpan) }) { selectorsRow() }
+                if (hasActions) item(span = { GridItemSpan(maxLineSpan) }) { actionsRow() }
             }
 
             if (uiState.visibleItems.isEmpty()) {
@@ -483,14 +571,47 @@ fun LibraryScreen(
                     EmptyScreenState(
                         title = title,
                         subtitle = subtitle,
-                        icon = Icons.Default.BookmarkBorder,
+                        icon = CinemaGlyphs.BookmarkLine,
                         modifier = Modifier.padding(vertical = NuvioTheme.spacing.xl),
                         height = Dp.Unspecified
                     )
                 }
             }
 
-            items(uiState.visibleItems, key = { "${it.type}:${it.id}" }) { item ->
+            if (cinema) itemsIndexed(uiState.visibleItems, key = { _, it -> "${it.type}:${it.id}" }) { index, item ->
+                val focusKey = "${item.type}:${item.id}"
+                val series = item.type.equals("series", ignoreCase = true) || item.type.equals("tv", ignoreCase = true)
+                val preview = remember(item) {
+                    item.toMetaPreview().copy(posterShape = PosterShape.POSTER, sourceAddonBaseUrl = item.addonBaseUrl)
+                }
+                CinemaCatalogCard(
+                    item = preview,
+                    kind = CinemaRowKind.GROWING,
+                    rank = 0,
+                    posterStyle = LibraryPoster,
+                    isWatched = if (series) item.id in watchedSeriesIds else item.id in watchedMovieIds,
+                    onFocus = {
+                        lastFocusedPosterKey = focusKey
+                        cinemaRow = index / LIBRARY_COLUMNS
+                        cinemaTarget = focusKey
+                        viewModel.prefetchMetaOnFocus(item.id, item.type)
+                    },
+                    onClick = {
+                        lastFocusedPosterKey = focusKey
+                        CinemaShelf.set(
+                            uiState.visibleItems.map { it.toMetaPreview().copy(sourceAddonBaseUrl = it.addonBaseUrl) },
+                            item.addonBaseUrl
+                        )
+                        HeroBackdropState.update(viewModel.getCachedBackdrop(item.id, item.type))
+                        onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
+                    },
+                    onHold = {
+                        lastFocusedPosterKey = focusKey
+                        viewModel.posterOptions.show(preview, item.addonBaseUrl)
+                    },
+                    focusRequester = posterFocusRequesters.getValue(focusKey)
+                )
+            } else items(uiState.visibleItems, key = { "${it.type}:${it.id}" }) { item ->
                 val focusKey = "${item.type}:${item.id}"
                 val isSeries = item.type.equals("series", ignoreCase = true) || item.type.equals("tv", ignoreCase = true)
                 val previewForLongPress = remember(item) {
@@ -501,7 +622,7 @@ fun LibraryScreen(
                     posterCardStyle = posterCardStyle,
                     isWatched = if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds,
                     isInLibrary = false,
-                    focusRequester = posterFocusRequesters.getOrPut(focusKey) { FocusRequester() },
+                    focusRequester = posterFocusRequesters[focusKey],
                     showLabel = true,
                     onFocused = {
                         lastFocusedPosterKey = focusKey
@@ -580,7 +701,7 @@ fun LibraryScreen(
                     EmptyScreenState(
                         title = stringResource(R.string.cloud_library_disabled_title),
                         subtitle = stringResource(R.string.cloud_library_disabled_message),
-                        icon = Icons.Default.BookmarkBorder,
+                        icon = CinemaGlyphs.BookmarkLine,
                         height = 260.dp
                     )
                 }
@@ -589,7 +710,7 @@ fun LibraryScreen(
                     EmptyScreenState(
                         title = stringResource(R.string.cloud_library_connect_title),
                         subtitle = stringResource(R.string.cloud_library_connect_message),
-                        icon = Icons.Default.BookmarkBorder,
+                        icon = CinemaGlyphs.BookmarkLine,
                         height = 260.dp
                     )
                 }
@@ -598,7 +719,7 @@ fun LibraryScreen(
                     EmptyScreenState(
                         title = stringResource(R.string.cloud_library_empty_title),
                         subtitle = stringResource(R.string.cloud_library_empty_message),
-                        icon = Icons.Default.BookmarkBorder,
+                        icon = CinemaGlyphs.BookmarkLine,
                         height = 260.dp
                     )
                 }
@@ -624,7 +745,8 @@ fun LibraryScreen(
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm)) }
+        if (!cinema) item(span = { GridItemSpan(maxLineSpan) }) { Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm)) }
+    }
     }
 
     if (uiState.showManageDialog && uiState.listManagement != null) {
@@ -734,6 +856,35 @@ fun LibraryScreen(
     )
 }
 
+private const val LIBRARY_COLUMNS = 6
+internal val LibraryTop = 85.dp
+internal val LibraryPoster = PosterCardDefaults.Style.copy(width = 130.dp, height = 195.dp, cornerRadius = 11.dp)
+
+/**
+ * The first row rests under the page's name; every later one comes up to the same height a little
+ * lower, so the row above it stays half in view.
+ */
+@Composable
+private fun LibraryPageMotion(gridState: LazyGridState, posters: Boolean, row: Int, target: Any?) {
+    val place = LocalCinemaPlace.current
+    LaunchedEffect(place, posters, row) { place.hidden = posters && row > 0 }
+    DisposableEffect(place) { onDispose { place.hidden = false } }
+    val below = with(LocalDensity.current) { 95.dp.toPx() }
+    LaunchedEffect(posters) {
+        if (!posters) gridState.scrollToItem(0)
+    }
+    LaunchedEffect(target, row) {
+        if (!posters || target == null) return@LaunchedEffect
+        var item = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == target }
+        if (item == null) {
+            withFrameNanos { }
+            item = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == target }
+        }
+        val distance = (item ?: return@LaunchedEffect).offset.y - if (row > 0) below else 0f
+        if (distance != 0f) gridState.animateScrollBy(distance, CinemaTokens.homeScroll)
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun LibraryViewModeRow(
@@ -752,7 +903,24 @@ private fun LibraryViewModeRow(
         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
             modes.forEach { mode ->
                 val selected = mode == selectedMode
-                Button(
+                val label = stringResource(when (mode) {
+                    LibraryViewMode.Saved -> R.string.library_source_saved
+                    LibraryViewMode.Cloud -> R.string.library_source_cloud
+                    LibraryViewMode.Servers -> R.string.library_source_servers
+                })
+                if (LocalCinemaStyle.current) {
+                    com.nuvio.tv.ui.components.CinemaLibraryTab(
+                        title = label,
+                        symbol = when (mode) {
+                            LibraryViewMode.Saved -> CinemaGlyphs.Bookmark
+                            LibraryViewMode.Cloud -> CinemaGlyphs.CloudDown
+                            LibraryViewMode.Servers -> CinemaGlyphs.Server
+                        },
+                        chosen = selected,
+                        modifier = if (selected) Modifier.focusRequester(primaryFocusRequester) else Modifier,
+                        onClick = { onSelected(mode) }
+                    )
+                } else Button(
                     onClick = { onSelected(mode) },
                     modifier = Modifier
                         .then(if (selected) Modifier.focusRequester(primaryFocusRequester) else Modifier)
@@ -765,13 +933,7 @@ private fun LibraryViewModeRow(
                         contentColor = NuvioTheme.colors.TextPrimary
                     )
                 ) {
-                    Text(
-                        text = when (mode) {
-                            LibraryViewMode.Saved -> stringResource(R.string.library_source_saved)
-                            LibraryViewMode.Cloud -> stringResource(R.string.library_source_cloud)
-                            LibraryViewMode.Servers -> stringResource(R.string.library_source_servers)
-                        }
-                    )
+                    Text(label)
                 }
             }
         }
@@ -804,6 +966,7 @@ private fun CloudLibrarySelectorsRow(
         LibraryDropdownPicker(
             modifier = Modifier.weight(1f),
             upFocusRequester = upFocusRequester,
+            symbol = CinemaGlyphs.CloudDown,
             title = stringResource(R.string.cloud_library_select_provider),
             value = selectedProviderLabel,
             selectedValue = selectedProviderId ?: "__all__",
@@ -820,6 +983,7 @@ private fun CloudLibrarySelectorsRow(
         LibraryDropdownPicker(
             modifier = Modifier.weight(1f),
             upFocusRequester = upFocusRequester,
+            symbol = CinemaGlyphs.Film,
             title = stringResource(R.string.cloud_library_select_type),
             value = selectedTypeLabel,
             selectedValue = selectedType?.name ?: "__all__",
@@ -1162,6 +1326,7 @@ private fun CloudFilePickerDialog(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun LibrarySelectorsRow(
+    sourceMode: LibrarySourceMode,
     listTabs: List<LibraryListTab>,
     typeTabs: List<LibraryTypeTab>,
     sortOptions: List<LibrarySortOption>,
@@ -1202,23 +1367,33 @@ private fun LibrarySelectorsRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
         ) {
-            LibraryDropdownPicker(
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(primaryFocusRequester),
-                upFocusRequester = upFocusRequester,
-                title = stringResource(R.string.library_filter_list),
-                value = selectedListLabel,
-                selectedValue = selectedListKey,
-                expanded = expandedPicker == "list",
-                options = listTabs.map { LibraryOption(it.localizedTitle(), it.key) },
-                onExpandedChange = { onExpandedChange("list", it) },
-                onSelect = { onSelectList(it.value) }
-            )
+            if (sourceMode != LibrarySourceMode.LOCAL) {
+                LibraryDropdownPicker(
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(primaryFocusRequester),
+                    upFocusRequester = upFocusRequester,
+                    symbol = CinemaGlyphs.Bullets,
+                    title = stringResource(R.string.library_filter_list),
+                    value = selectedListLabel,
+                    selectedValue = selectedListKey,
+                    expanded = expandedPicker == "list",
+                    options = listTabs.map { LibraryOption(it.localizedTitle(), it.key) },
+                    onExpandedChange = { onExpandedChange("list", it) },
+                    onSelect = { onSelectList(it.value) }
+                )
+            }
 
             LibraryDropdownPicker(
-                modifier = Modifier.weight(1f),
+                modifier = if (sourceMode != LibrarySourceMode.LOCAL) {
+                    Modifier.weight(1f)
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .focusRequester(primaryFocusRequester)
+                },
                 upFocusRequester = upFocusRequester,
+                symbol = CinemaGlyphs.Film,
                 title = stringResource(R.string.library_filter_type),
                 value = selectedTypeLabel,
                 selectedValue = selectedTypeTab?.key,
@@ -1241,6 +1416,7 @@ private fun LibrarySelectorsRow(
                 LibraryDropdownPicker(
                     modifier = Modifier.weight(1f),
                     upFocusRequester = upFocusRequester,
+                    symbol = CinemaGlyphs.Swap,
                     title = stringResource(R.string.library_filter_sort),
                     value = selectedSortLabel,
                     selectedValue = selectedSortOption.key,
@@ -1262,6 +1438,7 @@ private fun LibrarySelectorsRow(
                 val genreAllOption = LibraryOption(allLabel, "__all__")
                 LibraryDropdownPicker(
                     modifier = Modifier.weight(1f),
+                    symbol = CinemaGlyphs.Grid,
                     title = stringResource(R.string.library_filter_genre),
                     value = selectedGenreLabel,
                     selectedValue = selectedGenre ?: "__all__",
@@ -1280,6 +1457,7 @@ private fun LibrarySelectorsRow(
                 val yearAllOption = LibraryOption(allLabel, "__all__")
                 LibraryDropdownPicker(
                     modifier = Modifier.weight(1f),
+                    symbol = CinemaGlyphs.Calendar,
                     title = stringResource(R.string.library_filter_year),
                     value = selectedYearLabel,
                     selectedValue = selectedYear ?: "__all__",
@@ -1297,6 +1475,7 @@ private fun LibrarySelectorsRow(
             val watchedFilterLabel = stringResource(selectedWatchedFilter.labelResId)
             LibraryDropdownPicker(
                 modifier = Modifier.weight(1f),
+                symbol = CinemaGlyphs.Eye,
                 title = stringResource(R.string.library_filter_watched),
                 value = watchedFilterLabel,
                 selectedValue = selectedWatchedFilter.key,
@@ -1319,6 +1498,7 @@ private fun LibrarySelectorsRow(
 private fun LibraryDropdownPicker(
     modifier: Modifier = Modifier,
     upFocusRequester: FocusRequester? = null,
+    symbol: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     value: String,
     selectedValue: String?,
@@ -1327,6 +1507,16 @@ private fun LibraryDropdownPicker(
     onExpandedChange: (Boolean) -> Unit,
     onSelect: (LibraryOption) -> Unit
 ) {
+    if (LocalCinemaStyle.current) {
+        CinemaFilterPicker(
+            title, symbol, value, selectedValue, expanded, options,
+            onExpandedChange, onSelect, blockFocus = false,
+            modifier = modifier.then(
+                if (upFocusRequester != null) Modifier.focusProperties { up = upFocusRequester } else Modifier
+            )
+        )
+        return
+    }
     var isFocused by remember { mutableStateOf(false) }
     var anchorSize by remember { mutableStateOf(IntSize.Zero) }
     // Seed focused option with the current selection so reopen highlights the right row
@@ -1410,13 +1600,14 @@ private fun LibraryDropdownPicker(
                 ) {
                     Text(
                         text = value,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                         style = MaterialTheme.typography.titleMedium,
                         color = NuvioTheme.colors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (expanded) CinemaGlyphs.ChevronUp else CinemaGlyphs.ChevronDown,
                         contentDescription = if (expanded) stringResource(R.string.cd_collapse, title) else stringResource(R.string.cd_expand, title),
                         tint = if (isFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.TextSecondary
                     )
@@ -1424,7 +1615,7 @@ private fun LibraryDropdownPicker(
             }
         }
 
-        DropdownMenu(
+        NuvioDropdownMenu(
             expanded = expanded,
             onDismissRequest = {
                 focusedOptionValue = null
@@ -1432,26 +1623,13 @@ private fun LibraryDropdownPicker(
             },
             modifier = Modifier
                 .width(with(LocalDensity.current) { anchorSize.width.toDp() })
-                .heightIn(max = 320.dp),
-            shape = RoundedCornerShape(14.dp),
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            tonalElevation = NuvioTheme.spacing.none,
-            shadowElevation = NuvioTheme.spacing.sm,
-            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border)
+                .heightIn(max = 320.dp)
         ) {
             options.forEach { option ->
                 val isSelected = option.value == selectedValue
                 val isOptionFocused = option.value == focusedOptionValue
-                val itemTextColor = when {
-                    isOptionFocused -> NuvioTheme.colors.OnSecondary
-                    isSelected -> NuvioTheme.colors.TextPrimary
-                    else -> NuvioTheme.colors.TextPrimary
-                }
-                val itemBackgroundColor = when {
-                    isOptionFocused -> NuvioTheme.colors.Secondary
-                    isSelected -> NuvioTheme.colors.FocusBackground
-                    else -> Color.Transparent
-                }
+                val itemTextColor = com.nuvio.tv.ui.components.menuInk(isOptionFocused)
+                val itemBackgroundColor = com.nuvio.tv.ui.components.menuFill(isOptionFocused, isSelected)
 
                 DropdownMenuItem(
                     modifier = Modifier
@@ -1467,7 +1645,7 @@ private fun LibraryDropdownPicker(
                         .padding(horizontal = 6.dp, vertical = NuvioTheme.spacing.xxs)
                         .background(
                             color = itemBackgroundColor,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(if (LocalCinemaStyle.current) 24.dp else 10.dp)
                         )
                         .semantics {
                             // The current option is only distinguished by a background tint,
@@ -1502,10 +1680,6 @@ private fun LibraryDropdownPicker(
     }
 }
 
-private data class LibraryOption(
-    val label: String,
-    val value: String
-)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -1570,4 +1744,17 @@ private fun ConfirmDeleteDialog(
             Text(stringResource(R.string.library_list_delete))
         }
     }
+}
+
+internal suspend fun requestLibraryFocus(
+    attempts: Int = 2,
+    delayMs: Long = 16L,
+    request: () -> Boolean
+): Boolean {
+    repeat(attempts) { attempt ->
+        val focused = runCatching(request).getOrDefault(false)
+        if (focused) return true
+        if (attempt < attempts - 1) delay(delayMs)
+    }
+    return false
 }

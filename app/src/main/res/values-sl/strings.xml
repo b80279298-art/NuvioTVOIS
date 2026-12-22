@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Nuvio</string>
+    <string name="app_name">Nuvio TV</string>
     <string name="tv_channel_continue_watching">Nadaljuj z ogledom</string>
     <string name="type_movie">Film</string>
     <string name="type_movies">Filmi</string>
@@ -434,7 +434,7 @@
 
     <string name="about_title">O aplikaciji</string>
     <string name="about_subtitle">Informacije o aplikaciji, posodobitve in pravne povezave</string>
-    <string name="about_made_with_love">Ustvarjeno z ❤️ (Tapframe in prijatelji)</string>
+    <string name="about_made_with_love">Made by GadgetCue</string>
     <string name="about_version">Različica %1$s</string>
     <string name="about_update_banner_title">Samodejna pasica za posodobitve</string>
     <string name="about_update_banner_subtitle">Prikaži pasico, ko je na voljo nova različica</string>
