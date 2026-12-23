@@ -92,6 +92,7 @@ import com.nuvio.tv.ui.screens.player.autosync.AutoSyncStatusIndicator
 import com.nuvio.tv.ui.screens.player.autosync.AutoSyncedChip
 
 private const val SubtitleOffLanguageKey = "__off__"
+private const val AddUrlOptionId = "action:add-url"
 private const val SubtitleUnknownLanguageKey = "__unknown__"
 private const val SubtitleFocusTag = "SubtitleFocus"
 
@@ -113,6 +114,8 @@ internal fun SubtitleSelectionOverlay(
     isUsingMpv: Boolean = false,
     onInternalTrackSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (Subtitle) -> Unit,
+    onAddExternalSubtitleUrl: () -> Unit = {},
+    onRemoveExternalTrack: (TrackInfo) -> Unit = {},
     onDisableSubtitles: () -> Unit,
     isSyncPanelOpen: Boolean = false,
     onOpenSyncPanel: () -> Unit = {},
@@ -171,6 +174,9 @@ internal fun SubtitleSelectionOverlay(
         )
         optionId.takeIf { sessionInitialLanguageKey == sessionSelectedSubtitleLanguageKey }
     }
+    val addUrlLabel = stringResource(R.string.player_external_track_add_url)
+    val externalBadge = stringResource(R.string.player_external_track_badge)
+    val externalRemoveHint = stringResource(R.string.player_external_track_remove_hint)
     fun buildSessionOptions(languageKey: String, activeSelectedOptionId: String?): List<SubtitleOptionRailItem> {
         return buildSubtitleOptionRailItems(
             selectedLanguageKey = languageKey,
@@ -180,7 +186,10 @@ internal fun SubtitleSelectionOverlay(
             selectedOptionId = activeSelectedOptionId,
             builtInLabel = builtInLabel,
             forcedLabel = forcedLabel,
-            unknownLabel = unknownLabel
+            unknownLabel = unknownLabel,
+            addUrlLabel = addUrlLabel,
+            externalBadge = externalBadge,
+            externalRemoveHint = externalRemoveHint
         )
     }
 
@@ -302,6 +311,7 @@ internal fun SubtitleSelectionOverlay(
         val selectedOption = subtitleOptions.firstOrNull { it.id == selectedOptionId }
         val isAss = when (selectedOption?.kind) {
             SubtitleOptionKind.INTERNAL, SubtitleOptionKind.ADDON -> selectedOption.formatBadge == "ASS"
+            SubtitleOptionKind.ACTION -> false
             null -> sessionSelectedAddonSubtitle?.subtitleFormatBadge()?.let { it == "ASS" }
                 ?: (sessionInternalTracks.getOrNull(sessionSelectedInternalIndex)?.subtitleFormatBadge() == "ASS")
         }
@@ -601,13 +611,19 @@ internal fun SubtitleSelectionOverlay(
                             onAddonSubtitleSelected(subtitle)
                             revealStyleRail = true
                         },
+                        onAddUrl = onAddExternalSubtitleUrl,
                         onOptionLongPressed = { optionId ->
                             activeOptionFocusId = optionId
                             activeRail = OverlayFocusRail.OPTION
+                            val option = subtitleOptions.firstOrNull { it.id == optionId }
+                            val externalTrack = option?.internalTrackIndex
+                                ?.let { index -> sessionInternalTracks.firstOrNull { it.index == index } }
+                                ?.takeIf { it.isExternal }
                             val isSelectedAddon = optionId == selectedOptionId &&
-                                subtitleOptions.firstOrNull { it.id == optionId }?.addonSubtitle != null
-                            if (isSelectedAddon && autoSyncEnabled) {
-                                onOpenSyncPanel()
+                                option?.addonSubtitle != null
+                            when {
+                                externalTrack != null -> onRemoveExternalTrack(externalTrack)
+                                isSelectedAddon && autoSyncEnabled -> onOpenSyncPanel()
                             }
                         }
                     )
@@ -745,6 +761,7 @@ private fun SubtitleOptionsRail(
     onMoveRight: () -> Unit,
     onInternalTrackSelected: (String, Int) -> Unit,
     onAddonSubtitleSelected: (String, Subtitle) -> Unit,
+    onAddUrl: () -> Unit,
     onOptionLongPressed: (String) -> Unit
 ) {
     LaunchedEffect(focusToken) {
@@ -832,6 +849,8 @@ private fun SubtitleOptionsRail(
                                             onAddonSubtitleSelected(option.id, subtitle)
                                         }
                                     }
+
+                                    SubtitleOptionKind.ACTION -> onAddUrl()
                                 }
                             },
                             onLongClick = { onOptionLongPressed(option.id) }
@@ -1363,11 +1382,13 @@ private fun SubtitleOptionCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SourceChip(
-                        label = item.sourceLabel,
-                        selected = item.isSelected,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
+                    if (item.sourceLabel.isNotBlank()) {
+                        SourceChip(
+                            label = item.sourceLabel,
+                            selected = item.isSelected,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
                     item.addonSubtitle?.let { AutoSyncedChip(it.url, item.isSelected) } // AutoSync hook
                 }
                 Row(
@@ -2014,7 +2035,8 @@ private data class SubtitleLanguageRailItem(
 
 private enum class SubtitleOptionKind {
     INTERNAL,
-    ADDON
+    ADDON,
+    ACTION
 }
 
 private data class SubtitleOptionRailItem(
@@ -2118,9 +2140,20 @@ private fun buildSubtitleOptionRailItems(
     selectedOptionId: String?,
     builtInLabel: String,
     forcedLabel: String,
-    unknownLabel: String
+    unknownLabel: String,
+    addUrlLabel: String,
+    externalBadge: String,
+    externalRemoveHint: String
 ): List<SubtitleOptionRailItem> {
-    if (selectedLanguageKey == SubtitleOffLanguageKey) return emptyList()
+    val addUrlItem = SubtitleOptionRailItem(
+        id = AddUrlOptionId,
+        kind = SubtitleOptionKind.ACTION,
+        title = addUrlLabel,
+        sourceLabel = "",
+        meta = null,
+        isSelected = false
+    )
+    if (selectedLanguageKey == SubtitleOffLanguageKey) return listOf(addUrlItem)
 
     val addonOrderMap = installedAddonOrder.withIndex().associate { (index, name) -> name to index }
     fun toAddonItem(subtitle: Subtitle): SubtitleOptionRailItem {
@@ -2156,8 +2189,11 @@ private fun buildSubtitleOptionRailItems(
                 id = "internal:${track.index}",
                 kind = SubtitleOptionKind.INTERNAL,
                 title = internalSubtitleTitle(track, selectedLanguageKey, unknownLabel),
-                sourceLabel = builtInLabel,
-                meta = if (track.isForced) forcedLabel else null,
+                sourceLabel = if (track.isExternal) externalBadge else builtInLabel,
+                meta = listOfNotNull(
+                    if (track.isForced) forcedLabel else null,
+                    if (track.isExternal) externalRemoveHint else null
+                ).joinToString(" · ").ifBlank { null },
                 isSelected = "internal:${track.index}" == selectedOptionId,
                 formatBadge = track.subtitleFormatBadge(),
                 internalTrackIndex = track.index
@@ -2175,7 +2211,7 @@ private fun buildSubtitleOptionRailItems(
         )
         .map { (_, subtitle) -> toAddonItem(subtitle) }
 
-    return internalItems + streamProvidedItems + addonFetchedItems
+    return internalItems + streamProvidedItems + addonFetchedItems + addUrlItem
 }
 
 private fun selectedSubtitleLanguageKey(
