@@ -88,8 +88,6 @@ internal fun AudioSelectionOverlay(
     onCenterMixLevelChange: (Int) -> Unit,
     onNightModeChange: (NightMode) -> Unit,
     onPersistAmplificationChange: (Boolean) -> Unit,
-    onAddExternalAudioUrl: () -> Unit = {},
-    onRemoveExternalTrack: (TrackInfo) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -212,9 +210,7 @@ internal fun AudioSelectionOverlay(
                             else -> persistFocusRequester
                         },
                         onTrackFocused = { lastFocusedAudioIndex = it },
-                        onTrackSelected = onTrackSelected,
-                        onAddExternalAudioUrl = onAddExternalAudioUrl,
-                        onRemoveExternalTrack = onRemoveExternalTrack
+                        onTrackSelected = onTrackSelected
                     )
                 }
                 Column(modifier = Modifier.width(268.dp)) {
@@ -259,9 +255,7 @@ private fun AudioTracksContent(
     initialFocusRequester: FocusRequester,
     rightFocusRequester: FocusRequester,
     onTrackFocused: (Int) -> Unit,
-    onTrackSelected: (Int) -> Unit,
-    onAddExternalAudioUrl: () -> Unit,
-    onRemoveExternalTrack: (TrackInfo) -> Unit
+    onTrackSelected: (Int) -> Unit
 ) {
     if (tracks.isEmpty()) {
         Text(
@@ -270,6 +264,7 @@ private fun AudioTracksContent(
             color = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.md)
         )
+        return
     }
 
     LazyColumn(
@@ -289,7 +284,6 @@ private fun AudioTracksContent(
                 isSelected = track.index == selectedIndex,
                 onFocused = { onTrackFocused(track.index) },
                 onClick = { onTrackSelected(track.index) },
-                onRemoveExternal = { onRemoveExternalTrack(track) },
                 rightFocusRequester = rightFocusRequester,
                 focusRequester = if (
                     track.index == selectedIndex || (selectedIndex < 0 && track == tracks.firstOrNull())
@@ -298,13 +292,6 @@ private fun AudioTracksContent(
                 } else {
                     null
                 }
-            )
-        }
-        item(key = "external-audio-add-url") {
-            ExternalTrackAddCard(
-                label = stringResource(R.string.player_external_track_add_url),
-                onClick = onAddExternalAudioUrl,
-                focusRequester = if (tracks.isEmpty()) initialFocusRequester else null
             )
         }
     }
@@ -316,7 +303,6 @@ private fun AudioTrackCard(
     isSelected: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
-    onRemoveExternal: () -> Unit,
     rightFocusRequester: FocusRequester,
     focusRequester: FocusRequester?
 ) {
@@ -328,7 +314,6 @@ private fun AudioTrackCard(
 
     Card(
         onClick = onClick,
-        onLongClick = if (track.isExternal) onRemoveExternal else null,
         modifier = Modifier
             .fillMaxWidth()
             .semantics {
@@ -388,13 +373,6 @@ private fun AudioTrackCard(
                         text = languageCodeToName(track.language),
                         style = MaterialTheme.typography.bodySmall,
                         color = secondaryTextColor
-                    )
-                }
-                if (track.isExternal) {
-                    Text(
-                        text = stringResource(R.string.player_external_track_meta),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = metadataTextColor
                     )
                 }
                 if (metadata.isNotBlank()) {

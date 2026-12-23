@@ -2,7 +2,6 @@ package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
 import androidx.media3.exoplayer.SeekParameters
-import com.nuvio.tv.core.player.ExternalTrackUrl
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -186,7 +185,6 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
                 error = null,
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
-                externalSubtitleTracks = emptyList(),
                 selectedAudioTrackIndex = -1,
                 selectedSubtitleTrackIndex = -1,
                 chapters = emptyList(),
@@ -456,25 +454,7 @@ private fun PlayerRuntimeController.applyMpvTrackSnapshot(snapshot: MpvTrackSnap
                 trackId = track.id.toString(),
                 codec = track.codec,
                 channelCount = track.channelCount,
-                isSelected = track.isSelected,
-                isExternal = track.isExternal
-            )
-        }
-
-    // URL-added subtitles are external tracks too, but they are kept apart from the addon
-    // external tracks so the addon selection logic stays untouched.
-    val externalUrlSubtitleTracks = snapshot.subtitleTracks
-        .filter { it.isExternal && ExternalTrackUrl.isExternalTrackTitle(it.name) }
-        .mapIndexed { index, track ->
-            TrackInfo(
-                index = index,
-                name = track.name,
-                language = track.language,
-                trackId = track.id.toString(),
-                codec = track.codec,
-                isForced = track.isForced,
-                isSelected = track.isSelected,
-                isExternal = true
+                isSelected = track.isSelected
             )
         }
 
@@ -528,7 +508,6 @@ private fun PlayerRuntimeController.applyMpvTrackSnapshot(snapshot: MpvTrackSnap
         if (
             state.audioTracks == audioTracks &&
             state.subtitleTracks == internalSubtitleTracks &&
-            state.externalSubtitleTracks == externalUrlSubtitleTracks &&
             state.selectedAudioTrackIndex == selectedAudioIndex &&
             state.selectedSubtitleTrackIndex == normalizedSelectedSubtitleIndex &&
             state.selectedAddonSubtitle == addonSelection
@@ -538,7 +517,6 @@ private fun PlayerRuntimeController.applyMpvTrackSnapshot(snapshot: MpvTrackSnap
             state.copy(
                 audioTracks = audioTracks,
                 subtitleTracks = internalSubtitleTracks,
-                externalSubtitleTracks = externalUrlSubtitleTracks,
                 selectedAudioTrackIndex = selectedAudioIndex,
                 selectedSubtitleTrackIndex = normalizedSelectedSubtitleIndex,
                 selectedAddonSubtitle = addonSelection

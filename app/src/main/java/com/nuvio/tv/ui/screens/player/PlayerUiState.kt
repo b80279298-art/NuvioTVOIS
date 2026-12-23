@@ -104,8 +104,6 @@ data class PlayerUiState(
     val audioTracks: List<TrackInfo> = emptyList(),
     val serverAudioTracks: List<TrackInfo> = emptyList(),
     val serverSubtitleTracks: List<TrackInfo> = emptyList(),
-    /** External subtitle tracks added by the user from a URL (libmpv only). */
-    val externalSubtitleTracks: List<TrackInfo> = emptyList(),
     val isServerStream: Boolean = false,
     val subtitleTracks: List<TrackInfo> = emptyList(),
     val selectedAudioTrackIndex: Int = -1,
@@ -336,8 +334,7 @@ data class TrackInfo(
     val channelCount: Int? = null,
     val isForced: Boolean = false,
     val isSelected: Boolean = false,
-    val sampleRate: Int? = null,
-    val isExternal: Boolean = false
+    val sampleRate: Int? = null
 )
 
 data class NextEpisodeInfo(
@@ -374,16 +371,12 @@ sealed class PlayerEvent {
     data object OnDismissChaptersPanel : PlayerEvent()
     data class OnSelectChapter(val index: Int) : PlayerEvent()
     data class OnSelectAudioTrack(val index: Int) : PlayerEvent()
-    data class OnAddExternalAudioUrl(val url: String) : PlayerEvent()
-    data class OnRemoveExternalAudioTrack(val trackId: String) : PlayerEvent()
     data class OnSetAudioDelayMs(val delayMs: Int) : PlayerEvent()
     data class OnSetAudioAmplificationDb(val db: Int) : PlayerEvent()
     data class OnSetPersistAudioAmplification(val enabled: Boolean) : PlayerEvent()
     data class OnSetCenterMixLevelDb(val db: Int) : PlayerEvent()
     data class OnSetNightMode(val mode: NightMode) : PlayerEvent()
     data class OnSelectSubtitleTrack(val index: Int) : PlayerEvent()
-    data class OnAddExternalSubtitleUrl(val url: String) : PlayerEvent()
-    data class OnRemoveExternalSubtitleTrack(val trackId: String) : PlayerEvent()
     data object OnDisableSubtitles : PlayerEvent()
     data object OnToggleSubtitles : PlayerEvent()
     data object OnOpenSubtitleSyncPanel : PlayerEvent()

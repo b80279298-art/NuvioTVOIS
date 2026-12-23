@@ -120,9 +120,6 @@ class PlayerRuntimeController(
     /** Resolved once so every `context.getString(...)` here follows the app language. */
     internal val context: Context = context.withAppLocale()
 
-    /** Guards overlapping external audio/subtitle URL requests from the player menus. */
-    internal var externalTrackRequestInFlight: Boolean = false
-
     companion object {
         private val CONVERTIBLE_DV_PROFILES = setOf("5", "7")
         internal const val TAG = "PlayerViewModel"

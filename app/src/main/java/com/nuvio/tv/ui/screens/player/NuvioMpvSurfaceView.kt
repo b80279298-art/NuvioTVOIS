@@ -770,42 +770,6 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         }
     }
 
-    /** Appends an external audio track without touching the main playback source. */
-    fun addExternalAudio(
-        url: String,
-        title: String? = null,
-        language: String? = null
-    ): Boolean {
-        if (!initialized || url.isBlank()) return false
-        return runCatching {
-            val safeTitle = title?.takeIf { it.isNotBlank() }
-            val safeLanguage = language?.takeIf { it.isNotBlank() }
-            when {
-                safeTitle != null && safeLanguage != null ->
-                    mpv.command("audio-add", url, "auto", safeTitle, safeLanguage)
-                safeTitle != null ->
-                    mpv.command("audio-add", url, "auto", safeTitle)
-                else ->
-                    mpv.command("audio-add", url, "auto")
-            }
-            true
-        }.getOrElse {
-            Log.w(TAG, "Failed to add external audio: ${it.message}")
-            false
-        }
-    }
-
-    fun removeAudioTrack(trackId: Int): Boolean {
-        if (!initialized) return false
-        return runCatching {
-            mpv.command("audio-remove", trackId.toString())
-            true
-        }.getOrElse {
-            Log.w(TAG, "Failed to remove audio track id=$trackId: ${it.message}")
-            false
-        }
-    }
-
     /** The selected subtitle track id, or null when none is selected. */
     fun selectedSubtitleTrackId(): Int? {
         if (!initialized) return null
