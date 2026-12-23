@@ -1851,6 +1851,8 @@ fun PlayerRuntimeController.onEvent(
                 )
             }
         }
+        is PlayerEvent.OnAddExternalAudioUrl -> addExternalAudioUrl(event.url)
+        is PlayerEvent.OnRemoveExternalAudioTrack -> removeExternalAudioTrack(event.trackId)
         is PlayerEvent.OnSetAudioDelayMs -> {
             applyAudioDelay(event.delayMs)
         }
@@ -1895,7 +1897,9 @@ fun PlayerRuntimeController.onEvent(
                 stage = "event-select-subtitle-internal",
                 message = "index=${event.index}"
             )
-            selectInternalSubtitleByUser(event.index)
+            if (!selectExternalSubtitleByMenuIndex(event.index)) {
+                selectInternalSubtitleByUser(event.index)
+            }
             _uiState.update {
                 it.copy(
                     showSubtitleOverlay = true,
@@ -1907,6 +1911,8 @@ fun PlayerRuntimeController.onEvent(
                 )
             }
         }
+        is PlayerEvent.OnAddExternalSubtitleUrl -> addExternalSubtitleUrl(event.url)
+        is PlayerEvent.OnRemoveExternalSubtitleTrack -> removeExternalSubtitleTrack(event.trackId)
         PlayerEvent.OnDisableSubtitles -> {
             logSwitchTrace(
                 stage = "event-disable-subtitles",

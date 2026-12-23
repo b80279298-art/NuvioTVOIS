@@ -2035,6 +2035,8 @@ fun PlayerScreen(
             }
         }
 
+        var externalTrackDialog by remember { mutableStateOf<ExternalTrackDialogType?>(null) }
+
         // Audio track dialog
         AudioSelectionOverlay(
             visible = uiState.showAudioOverlay,
@@ -2058,6 +2060,10 @@ fun PlayerScreen(
                 viewModel.onEvent(PlayerEvent.OnSetCenterMixLevelDb(it))
             },
             onNightModeChange = { viewModel.onEvent(PlayerEvent.OnSetNightMode(it)) },
+            onAddExternalAudioUrl = { externalTrackDialog = ExternalTrackDialogType.AUDIO },
+            onRemoveExternalTrack = { track ->
+                track.trackId?.let { viewModel.onEvent(PlayerEvent.OnRemoveExternalAudioTrack(it)) }
+            },
             onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
             modifier = Modifier
                 .fillMaxSize()
@@ -2065,14 +2071,22 @@ fun PlayerScreen(
                 .then(playerControlsDim)
         )
 
+        val subtitleMenuTracks =
+            (uiState.serverSubtitleTracks.ifEmpty { uiState.subtitleTracks } +
+                uiState.externalSubtitleTracks)
+                .mapIndexed { index, track -> if (track.index == index) track else track.copy(index = index) }
+        val subtitleMenuSelectedIndex = subtitleMenuTracks.indexOfFirst { it.isSelected }.let { index ->
+            when {
+                index >= 0 -> index
+                uiState.serverSubtitleTracks.isEmpty() -> uiState.selectedSubtitleTrackIndex
+                else -> uiState.serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
+            }
+        }
+
         SubtitleSelectionOverlay(
             visible = uiState.showSubtitleOverlay,
-            internalTracks = uiState.serverSubtitleTracks.ifEmpty { uiState.subtitleTracks },
-            selectedInternalIndex = if (uiState.serverSubtitleTracks.isEmpty()) {
-                uiState.selectedSubtitleTrackIndex
-            } else {
-                uiState.serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
-            },
+            internalTracks = subtitleMenuTracks,
+            selectedInternalIndex = subtitleMenuSelectedIndex,
             addonSubtitles = uiState.addonSubtitles,
             selectedAddonSubtitle = uiState.selectedAddonSubtitle,
             subtitleStyle = uiState.editableSubtitleStyle,
@@ -2084,6 +2098,10 @@ fun PlayerScreen(
             isUsingMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER,
             onInternalTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectSubtitleTrack(it)) },
             onAddonSubtitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectAddonSubtitle(it)) },
+            onAddExternalSubtitleUrl = { externalTrackDialog = ExternalTrackDialogType.SUBTITLE },
+            onRemoveExternalTrack = { track ->
+                track.trackId?.let { viewModel.onEvent(PlayerEvent.OnRemoveExternalSubtitleTrack(it)) }
+            },
             onDisableSubtitles = { viewModel.onEvent(PlayerEvent.OnDisableSubtitles) },
             isSyncPanelOpen = uiState.subtitleSyncPanel != null,
             onOpenSyncPanel = { viewModel.onEvent(PlayerEvent.OnOpenSubtitleSyncPanel) },
@@ -2094,6 +2112,27 @@ fun PlayerScreen(
                 .zIndex(2.6f)
                 .then(playerControlsDim)
         )
+
+        externalTrackDialog?.let { target ->
+            ExternalTrackUrlDialog(
+                title = stringResource(
+                    when (target) {
+                        ExternalTrackDialogType.AUDIO -> R.string.player_external_track_audio_title
+                        ExternalTrackDialogType.SUBTITLE -> R.string.player_external_track_subtitle_title
+                    }
+                ),
+                onAdd = { url ->
+                    viewModel.onEvent(
+                        when (target) {
+                            ExternalTrackDialogType.AUDIO -> PlayerEvent.OnAddExternalAudioUrl(url)
+                            ExternalTrackDialogType.SUBTITLE -> PlayerEvent.OnAddExternalSubtitleUrl(url)
+                        }
+                    )
+                    externalTrackDialog = null
+                },
+                onDismiss = { externalTrackDialog = null }
+            )
+        }
 
         var lastSubtitleSyncPanel by remember { mutableStateOf<SubtitleSyncPanelState?>(null) }
         uiState.subtitleSyncPanel?.let { lastSubtitleSyncPanel = it }
@@ -4892,3 +4931,5 @@ private fun PlayerBufferingIndicator(
         }
     }
 }
+
+private enum class ExternalTrackDialogType { AUDIO, SUBTITLE }
