@@ -311,6 +311,7 @@ internal fun SubtitleSelectionOverlay(
         val selectedOption = subtitleOptions.firstOrNull { it.id == selectedOptionId }
         val isAss = when (selectedOption?.kind) {
             SubtitleOptionKind.INTERNAL, SubtitleOptionKind.ADDON -> selectedOption.formatBadge == "ASS"
+            SubtitleOptionKind.ACTION -> false
             null -> sessionSelectedAddonSubtitle?.subtitleFormatBadge()?.let { it == "ASS" }
                 ?: (sessionInternalTracks.getOrNull(sessionSelectedInternalIndex)?.subtitleFormatBadge() == "ASS")
         }
