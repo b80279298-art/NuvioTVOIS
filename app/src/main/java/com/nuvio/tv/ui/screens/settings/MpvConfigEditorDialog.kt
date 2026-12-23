@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -68,12 +68,13 @@ internal fun MpvConfigEditorDialog(onDismiss: () -> Unit) {
         onDismiss = onDismiss,
         title = stringResource(R.string.mpv_config_title),
         subtitle = stringResource(R.string.mpv_config_subtitle),
-        width = 840.dp
+        width = 840.dp,
+        contentSpacing = NuvioTheme.spacing.sm
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(300.dp)
+                .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(NuvioTheme.colors.BackgroundElevated)
                 .border(
@@ -90,8 +91,7 @@ internal fun MpvConfigEditorDialog(onDismiss: () -> Unit) {
                     restoreHint = false
                 },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 268.dp)
+                    .fillMaxSize()
                     .focusRequester(focusRequester)
                     .onFocusChanged { fieldFocused = it.isFocused }
                     .onKeyEvent { event ->
@@ -178,7 +178,7 @@ private fun MpvConfigProblems(validation: MpvConfigValidation) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 96.dp)
+            .heightIn(max = 64.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
